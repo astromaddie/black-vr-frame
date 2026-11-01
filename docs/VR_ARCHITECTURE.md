@@ -312,6 +312,36 @@ missing the first 299 flips. Suppress host audio with `RECOMP_AUDIO=0` and
 shared-device booking, clean up the owned process group and verify both
 speaker sinks retain their prior mute and volume state before release.
 
+## Player-one wiring and current playback gate
+
+The manager stores four 32-byte raw slots at `*(u32*)0x2D45E8`; typed input
+components advance in lockstep, so component i binds only slot i. The native
+runtime's former two-port/root-port-0 default registered the pad as slot 2.
+The original runtime documents root-port order 3,4,1,2 -> XInput slots 0,1,2,3.
+A controlled existing-settings probe (`RECOMP_USB_NDP=4 RECOMP_USB_PORT=2`)
+registers slot 0 and binds the primary component. Start reaches down[12]=1,
+control[12]=1; A reaches raw byte 255, down[16]=1, control[16]=1. This is
+real guest input decoding, not a forced controller-state write. Log SHA-256:
+`9d0a7c739f01eda0bd21ef585f859fce01836054511088fa6615d18c687f794e`.
+
+`frame/main.c` now defaults to that wiring and preserves explicit environment
+overrides. The host-only native rebuild and `black_ac97` pass, with clean
+runtime dependencies; ELF SHA-256:
+`75d5d864e7e12ef2876b29937ebbc8b5f857757be5d4206dc9cfa6904225b2e4`.
+A 90-second run clears USB overrides and confirms player-one connectivity
+while the front end advances `BootSequence` -> `PressStart` ->
+`BlackIntroSequence`. Samples read only the owned child's mapped game memory;
+no debugger stops perturb this run. It is not first-mission acceptance.
+The opaque panel remains. Movie phases measure 3.2-3.8 presented fps with
+vblank around 60 Hz, so CPU profiling precedes an optimization choice.
+
+The original PC menu overlay leaves guest front-end logic running; its extra
+pages, host font renderer and input are not a source-proven cure for this
+panel. The two Windows XMV branch fixes are already equivalent to the native
+lifter's correct TEST/CMP zero predicates, verified against retail bytes.
+The PC's SSE2 IDCT fast path is not part of this ARM host; a localized NEON
+implementation may be relevant if the profile identifies that kernel.
+
 ## Stereo gate and draw inventory
 
 Stereo starts after a useful flat baseline. Use one simulation update and

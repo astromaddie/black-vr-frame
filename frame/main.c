@@ -330,9 +330,13 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    /* XAPI maps root ports 3,4,1,2 to controller slots 0,1,2,3.
+     * Put the first pad on zero-based root port 2 unless explicitly configured. */
     if (setenv("RECOMP_VBLANK", "1", 1) != 0
         || setenv("RECOMP_PB_EXEC", "1", 1) != 0
         || setenv("RECOMP_USB", "1", 1) != 0
+        || setenv("RECOMP_USB_NDP", "4", 0) != 0
+        || setenv("RECOMP_USB_PORT", "2", 0) != 0
         || setenv("RECOMP_AC97_READY", "plain", 1) != 0) {
         fprintf(stderr, "[FATAL] could not configure required host services: %s\n",
                 strerror(errno));
