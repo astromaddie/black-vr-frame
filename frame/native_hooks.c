@@ -6,6 +6,8 @@
 
 #include "recomp_types.h"
 
+void sub_002401D2(void);
+
 enum { MAX_DIAGNOSTICS = 50 };
 
 static atomic_uint s_unresolved_calls = ATOMIC_VAR_INIT(0);
@@ -14,7 +16,9 @@ static atomic_uint s_unimplemented_instructions = ATOMIC_VAR_INIT(0);
 
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 {
-    /* BLACK currently has no evidence-backed native overrides. */
+    /* This decoder is a localized, opt-in replacement with generated fallback. */
+    if (xbox_va == 0x002401D2u)
+        return sub_002401D2;
     (void)xbox_va;
     return NULL;
 }

@@ -339,8 +339,94 @@ The original PC menu overlay leaves guest front-end logic running; its extra
 pages, host font renderer and input are not a source-proven cure for this
 panel. The two Windows XMV branch fixes are already equivalent to the native
 lifter's correct TEST/CMP zero predicates, verified against retail bytes.
-The PC's SSE2 IDCT fast path is not part of this ARM host; a localized NEON
-implementation may be relevant if the profile identifies that kernel.
+The PC's SSE2 IDCT fast path is not part of this ARM host.
+
+## Measured movie hotspot and verified NEON conversion
+
+A valid 20.030-second `perf` recording sampled the owned game's main thread
+during `BlackIntroSequence`, with 3,467 samples and zero lost samples. The
+recording was finalized before stopping the game. Relative main-thread
+cycles by PMU put converter `0x002401D2` at 64.47-70.66%, ahead of IDCT
+`0x002420C8` at 12.43-18.04%. Do not combine heterogeneous PMU percentages.
+Baseline ELF SHA-256 is `75d5d864e7e12ef2876b29937ebbc8b5f857757be5d4206dc9cfa6904225b2e4`.
+Compact reports are in ignored `reports/opening-profile/`; the finalized raw
+recording was deleted after retaining its hash, header and symbol reports.
+
+`frame/xmv_convert.c` adds an ARM NEON implementation of that converter.
+The default `verify` mode compares the first 3,000 eligible calls'
+register state and written guest bytes against the generated implementation;
+a mismatch retains the generated result and disables the fast path. Explicit
+`neon` selects the candidate directly, while `generated` forces the reference.
+Contention, incompatible rounding and unsupported argument layouts retain the
+generated path. The generator audits the sole manual wrapper, records its
+source hash, and keeps `sub_002401D2_gen` as the private reference body.
+
+Release and sanitizer differential tests compare the production wrapper with
+the actual generated body, including random inputs, SIMD edge cases, aliased
+and tiled memory, register/stack results and injected mismatch recovery. The
+native Frame build passes `black_ac97`, `black_xmv_convert`, and
+`black_xmv_manual_wrapper_scan` (3/3), with resolved runtime dependencies.
+The opt-in candidate ELF SHA-256 is `4d5ea09e4aa1d72a997c3400b0fbdf1123f08ecc2a1018d5c8337b9144848658`.
+A full 90-second retail run in explicit `verify` mode matched 3,000/3,000
+eligible calls with zero mismatches; player one stayed connected. It reached
+`IntroCredits`, a different clip sequence from the profiled `BlackIntroSequence`,
+so its higher host flip rate is not an equivalent movie FPS measurement.
+
+`black_xmv_convert_test --benchmark` measures the production wrapper on a fixed
+isolated fixture, resetting incoming registers and output for each call and
+checking correctness outside timing. On Frame, five trials of 32,119 calls
+measured median batch-averaged costs of 32,650 ns generated versus 2,346 ns
+NEON (13.917x). This is converter-only evidence, not gameplay performance.
+Compact native/retail/benchmark reports are under ignored `reports/xmv-neon-*`.
+The default-enabled build passes the same three native tests and a separate
+90-second retail run with `RECOMP_BLACK_XMV_CONVERT` unset. It again verifies
+3,000/3,000 eligible calls with zero mismatches; no guest/indirect-call fault
+diagnostics were found. Default ELF SHA-256:
+`eaf0caf02f911d12a45192ab5daa5a1876d27dd505a6955fc2ccaea90974fcf8`,
+Build ID `c7e7ea105402d50be92fdca70d73d2cf1fee7c27`. Evidence is in ignored
+`reports/xmv-default-native/` and `reports/xmv-default-retail/`.
+Final staged review removed one extra trailing blank line. A lightweight
+scanner re-audit records that metadata-only refresh; normalized source bytes
+and all 16 generated C files are identical. The final rebuild passes 3/3 tests
+and dependency resolution, ELF SHA-256
+`dbb6e7d96de224f477670368fe282e37b43b9440517a12a1a1d384bc8a2da332`.
+The preceding retail run remains the functional evidence; it was not repeated
+for the whitespace-only change. See ignored `reports/xmv-final-native/`.
+
+## Guest UI coordinate trace
+
+Hardware watchpoints link the collapsed 133-vertex strip to guest geometry
+production, before Vulkan. `0x000D6850` adds a nonzero offset to repeated
+input points `(0,4)` from `0x00564B30`; these produce the observed identical
+`(193.39998,209.64999)` output positions. A same-run hardware write watchpoint
+stops in `0x000D7760` while copying those working coordinates, followed by
+the collapsed Vulkan draw. Raw AArch64 registers confirm the source operand
+at `0x00564B3C`; optimized caller locals are not reliable operand evidence.
+This establishes the origin of that collapsed batch, not the cause of all
+missing text. It does not establish a font metric or shader correction. Probe
+scripts and compact logs are in ignored `reports/ui-point-registers/`, log
+SHA-256 `e816083ad76300304bf4e05863f66aaa001d97f9d2b5905334c4b44090948816`.
+
+A direct raw-register lookup capture finds text `1234567890...` with a null
+font field in its argument object and a null selected glyph record. This is
+an early warm-up draw before the external font reads; it does not establish
+the persistent panel's cause. The guest subsequently reads both Big.bin and
+Small.bin successfully. Windows' host menu fonts do not populate this guest
+field, and a bounded source comparison found no missing font hook. Trace the
+later guest font assignment/lookup before changing the renderer or importing
+host UI. Raw lookup log SHA-256:
+`7363360e56d779b91b293b762af04665a153e3fba2b6de4a22ff159194ab6736`.
+
+At flip 1,000 a later lookup has valid Small.bin data at `0x81092000` and
+selects a nonzero copyright glyph record. A separate Vulkan batch at flip
+2,210 has 254 vertices, 158 distinct XY positions, finite UVs and opaque gray
+vertex color; 82 strip triangles have nonzero area. Its actual vertex program
+and register-combiner fragment shader support screen-space textured font
+drawing, with source-alpha blending. The early collapsed warm-up batch is
+therefore insufficient to diagnose the persistent blank panel. Texture
+binding and depth content still require direct checks. Capture log SHA-256:
+`27daa523bd41dc34fa7d7b0cfeda0355c760131b365006af6587286db72e63cd`,
+compact inputs in ignored `reports/valid-font-batch/`.
 
 ## Stereo gate and draw inventory
 

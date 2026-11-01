@@ -30,6 +30,57 @@ class NativeGenerationTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def test_native_toolkit_audits_exact_manual_wrapper_and_hashes_source(self):
+        toolkit = generate.ROOT / "third_party/frame-runtime"
+        source, overrides = generate.audit_manual_source(toolkit)
+        self.assertEqual(source["path"], "frame/xmv_convert.c")
+        self.assertEqual(source["sha256"], generate.sha256_file(generate.MANUAL_SOURCE))
+        self.assertEqual(overrides, [{
+            "address": "0x002401D2",
+            "symbol": "sub_002401D2",
+            "source": "frame/xmv_convert.c",
+            "kind": "generated_fallback_wrapper",
+        }])
+
+    def test_manifest_requires_manual_input_for_schema_two_but_accepts_legacy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            self.write_generation_report(output)
+            manifest = output / "generation-report.json"
+            self.assertTrue(generate._valid_generation_manifest(output))
+
+            report = json.loads(manifest.read_text(encoding="utf-8"))
+            report.update({
+                "generation_schema_version": 2,
+                "manual_source": {
+                    "path": "frame/xmv_convert.c",
+                    "sha256": "a" * 64,
+                },
+                "manual_overrides": [{
+                    "address": "0x002401D2",
+                    "symbol": "sub_002401D2",
+                    "source": "frame/xmv_convert.c",
+                    "kind": "generated_fallback_wrapper",
+                }],
+            })
+            manifest.write_text(json.dumps(report), encoding="utf-8")
+            self.assertTrue(generate._valid_generation_manifest(output))
+
+            for field, invalid in (
+                ("manual_source", None),
+                ("manual_source", {
+                    "path": "frame/xmv_convert.c",
+                    "sha256": "not-a-sha256",
+                }),
+                ("manual_overrides", []),
+                ("generation_schema_version", 3),
+            ):
+                with self.subTest(field=field):
+                    candidate = dict(report)
+                    candidate[field] = invalid
+                    manifest.write_text(json.dumps(candidate), encoding="utf-8")
+                    self.assertFalse(generate._valid_generation_manifest(output))
+
     def test_wrong_xbe_hash_is_rejected_before_output_change(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

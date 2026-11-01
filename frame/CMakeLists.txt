@@ -9,6 +9,8 @@ set(XBOXRECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/frame-runtime"
     CACHE PATH "Pinned native Xbox runtime")
 set(BLACK_GEN_DIR "${CMAKE_BINARY_DIR}/gen" CACHE PATH
     "Directory produced by frame/generate.py")
+option(BLACK_FRAME_TESTS_ONLY
+    "Build BLACK host unit tests without configuring the Vulkan runtime" OFF)
 
 if(NOT EXISTS "${BLACK_GEN_DIR}/recomp_funcs.h"
    OR NOT EXISTS "${BLACK_GEN_DIR}/recomp_dispatch.c")
@@ -17,10 +19,60 @@ if(NOT EXISTS "${BLACK_GEN_DIR}/recomp_funcs.h"
         "python frame/generate.py --output '${BLACK_GEN_DIR}' first.")
 endif()
 
+file(GLOB BLACK_GENERATED_SOURCES CONFIGURE_DEPENDS
+    "${BLACK_GEN_DIR}/*.c")
+if(NOT BLACK_GENERATED_SOURCES)
+    message(FATAL_ERROR "No generated BLACK C sources in '${BLACK_GEN_DIR}'.")
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(black_ac97_test ac97.c tests/test_ac97.c)
     add_test(NAME black_ac97 COMMAND black_ac97_test)
+
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(BLACK_XMV_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/xmv_generated_oracle.c")
+    add_custom_command(
+        OUTPUT "${BLACK_XMV_ORACLE}"
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/extract_xmv_oracle.py"
+                "${BLACK_GEN_DIR}" "${BLACK_XMV_ORACLE}"
+        DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/extract_xmv_oracle.py"
+                ${BLACK_GENERATED_SOURCES}
+        VERBATIM
+    )
+    add_executable(black_xmv_convert_test
+        native_hooks.c
+        xmv_convert.c
+        tests/test_xmv_convert.c
+        "${BLACK_XMV_ORACLE}"
+    )
+    target_compile_definitions(black_xmv_convert_test PRIVATE
+        BLACK_XMV_CONVERT_TESTING=1)
+    target_include_directories(black_xmv_convert_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${BLACK_GEN_DIR}"
+        "${XBOXRECOMP_DIR}/include"
+    )
+    target_link_libraries(black_xmv_convert_test PRIVATE m)
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(black_xmv_convert_test PRIVATE
+            -fsigned-char -ffp-contract=off -fwrapv)
+        set_source_files_properties(xmv_convert.c PROPERTIES
+            COMPILE_OPTIONS "-O3;-fno-strict-aliasing;-fwrapv;-ffp-contract=off")
+    endif()
+    set_source_files_properties("${BLACK_XMV_ORACLE}" PROPERTIES
+        COMPILE_OPTIONS "-O1;-w;-fno-strict-aliasing;-fwrapv;-fsigned-char;-ffp-contract=off")
+    add_test(NAME black_xmv_convert COMMAND black_xmv_convert_test)
+    add_test(NAME black_xmv_manual_wrapper_scan
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_xmv_manual_scan.py"
+                "${XBOXRECOMP_DIR}")
+endif()
+
+if(BLACK_FRAME_TESTS_ONLY)
+    return()
 endif()
 
 # This host starts flat on Steam Frame. XR stays disabled until the flat game
@@ -31,16 +83,11 @@ add_subdirectory("${XBOXRECOMP_DIR}" "${CMAKE_BINARY_DIR}/frame-runtime")
 
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
-file(GLOB BLACK_GENERATED_SOURCES CONFIGURE_DEPENDS
-    "${BLACK_GEN_DIR}/*.c")
-if(NOT BLACK_GENERATED_SOURCES)
-    message(FATAL_ERROR "No generated BLACK C sources in '${BLACK_GEN_DIR}'.")
-endif()
-
 add_executable(black_frame
     ac97.c
     main.c
     native_hooks.c
+    xmv_convert.c
     ${BLACK_GENERATED_SOURCES}
 )
 target_link_libraries(black_frame PRIVATE xboxrecomp OpenSSL::Crypto m)
@@ -56,6 +103,8 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     set_source_files_properties(${BLACK_GENERATED_SOURCES} PROPERTIES
         COMPILE_OPTIONS "-O1;-w;-fno-strict-aliasing;-fwrapv;-fsigned-char;-ffp-contract=off")
     target_compile_options(black_frame PRIVATE -fsigned-char -ffp-contract=off)
+    set_source_files_properties(xmv_convert.c PROPERTIES
+        COMPILE_OPTIONS "-O3;-fno-strict-aliasing;-fwrapv;-ffp-contract=off")
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
         target_compile_options(black_frame PRIVATE -march=armv8.2-a+crypto)
     endif()
