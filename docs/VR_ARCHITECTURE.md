@@ -76,9 +76,10 @@ The native APU supplies a voice mixer with approximate passthrough mixdown.
 The current candidate also executes GP/EP programs through a portable DSP56300
 interpreter, imported with its license notices from the committed native Tron
 runtime. Synthetic instruction, DMA, physical-address alias, failure, reset and
-IRQ-routing tests pass on Frame. BLACK's own firmware execution and processed
-audio fidelity still require retail verification. Do not force completion
-acknowledgements to claim that a DSP program ran.
+IRQ-routing tests pass on Frame. A retail hardware watchpoint also establishes
+BLACK's DSP firmware writing a command completion through emulated DMA.
+Processed host audio fidelity still requires verification. Do not force
+completion acknowledgements to claim that a DSP program ran.
 
 Camera-production, first-person weapon ownership, and a second world-render
 pass exist in the original PC project. They have not yet been adapted to the
@@ -116,14 +117,41 @@ A subsequent live breakpoint measured the command address as `0x837A4810`
 word value was not captured successfully in that run.
 
 The DSP candidate replaces the native stub with real GP/EP program execution
-and DMA through the runtime's physical resolver. BLACK selects IRQ vector 6
-explicitly, while other callers retain the default vector 5. The native build
+and DMA through the runtime's physical resolver. The native build
 passes `apu_dsp_integration`, `apu_mixdown_all`, `apu_mixdown_two_bins` and
 `black_ac97` with completion-acknowledgement overrides unset. Its executable
 SHA-256 is
 `0fc480022971492f98c4f89a63c5eb82a498066f037659fb67d1863e3884d9e6`.
-The next bounded retail probe will check the actual command writer and main
-thread progress. This candidate has not yet established a rendered frame.
+
+The corrected bounded retail probe captured the live command value `3`, then
+a hardware data watchpoint captured `0` written by the APU worker through
+`apu_copy_phys` -> `scatter_gather_rw` -> `dsp_dma_run` -> DSP `MOVEP` execution.
+The main thread left the command spin. The connected KINTERRUPT at guest
+`0x00224C60` contains routine `0x00222C67`, context `0x01102370` and vector 6.
+Timed snapshots showed FECTL `0x100F` (free-running), ISTS `0`, IEN `0xD9`,
+no asserted IRQ lines and raised IRQL count `0`. Both timed samples place
+Thread 1 in `sub_0026CBA0` at guest `0x0026CBB0`, polling PGRAPH's pattern
+color register against a guest progress-marker word. The infinite
+`NtWaitForSingleObjectEx` is a separate worker (Thread 10). The probe reached
+nine clears and four draw batches, but no frame capture. Software rasterizer
+pixel counters alone do not establish Vulkan output. Gameplay remains
+unverified; the GPU progress-marker predicate is the next diagnostic boundary.
+
+That ELF used an incorrect APU vector-6 override. The original host explicitly
+connects `XBOX_APU_VECTOR` (5); vector 6 belongs to AC97. Current source restores
+the runtime's default vector 5. The original guest APU ISR `0x0021D042` calls
+`0x0021CFA6`, which reads `0xFE801000`; the vector-6 ISR calls `0x00222B3A`,
+which reads `0xFEC00130`. The corrected native build passes `black_ac97` and
+has SHA-256
+`c2b341346ea2bd0c0c07a84bf7da1e40dda217326b93bf668ab128f9c7b0cd14`.
+The DSP completion above remains valid, but a retail probe must still verify
+the corrected routing. Idle IRQ status alone did not establish that the route
+was correct.
+
+An earlier DSP probe incorrectly repeated its source breakpoint 492 times.
+That perturbed run does not establish a DSP failure. The corrected diagnostic
+uses a temporary source breakpoint and a confirmed hardware watchpoint,
+disabling it after the first completion and resuming the same process.
 
 `stmxcsr`, `ldmxcsr` and `wbinvd` were also reached as no-op instructions.
 Their semantics remain separate gaps to audit on the reached retail path.
