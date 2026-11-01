@@ -7,11 +7,12 @@ game's menus, input, first-mission combat, audio and saves before adding stereo.
 The independent `frame/` build leaves the original Windows project intact.
 
 The native host and generated BLACK code compile and link on Steam Frame as
-an AArch64 ELF, with all dynamic dependencies resolved. The focused memory
-layout check passes. A native AC97 MMIO model advances the retail game past
-the first reset spin. The current main-thread wait is in the DSP command
-path, before any render submission. The next gate is real DSP execution and
-controlled gameplay. This is a development port, not a playable release.
+an AArch64 ELF, with all dynamic dependencies resolved. AC97 reset handling,
+real DSP execution and Kelvin DMA semaphore completion advance the retail
+game into intro-video rendering on the Adreno GPU. A bounded probe reaches
+301 Vulkan flips; captures still have a centered opaque rectangle. Interactive
+menus, physical input, first-mission gameplay and audio remain unverified.
+This is a development port, not a playable release.
 
 ## Inputs and provenance
 
@@ -158,9 +159,17 @@ opaque rectangle still obscuring the image. File tracing opens
 `videos/LO_N_US.xmv` then `videos/AK_N.xmv`; main is sampled in XMV conversion
 `sub_002401D2`. A separately decoded source video frame does not contain that
 rectangle. This is not yet an interactive menu or playable baseline. The same
-run reaches unresolved indirect targets `0x0011FC60`, `0x0011C1A0` and
-`0x0011CA90`; investigate real function boundaries before adding code-generation
-seeds. Do not hardcode captured semaphore addresses or bypass waits.
+unseeded run reached unresolved indirect targets `0x0011FC60`, `0x0011C1A0`
+and `0x0011CA90`. All three are valid `.text` entries with read-only-data
+pointers and complete return paths. The seed file now includes them alongside
+`0x0011B890`; normal regeneration translates 13,748/13,748 functions with zero
+failures and no additional no-op instructions. Existing overlapping entries
+`0x00120000` and `0x00120014` retain their own instruction suffixes and entry
+state. The seeded native build passes `black_ac97` and has SHA-256
+`adc1acb6e092ba71b73e638c184b8de3f5b2a6230866cfcfea5bdcc765fa4591`.
+Those three misses disappear on its observed 60-second retail path. This does
+not establish that all indirect calls are resolved. Do not hardcode captured
+semaphore addresses or bypass waits.
 
 The native input path supports SDL pads and emulated OHCI/XID reports.
 The startup count of two pads is capacity, not proof of attached physical
@@ -169,6 +178,24 @@ uses `RECOMP_PAD_SCRIPT='4000:start:300,9000:a:200'` with times measured from th
 first USB report; `RECOMP_PAD_LIVE` accepts appended input steps when its file
 exists before that report. Neither scripted menu navigation nor physical
 Steam-launched input has been accepted yet.
+
+The combined controller/render probe samples both OHCI models at 12 and 32
+seconds: zero MMIO reads/writes, HCFS and interrupt enables zero, initial port
+state intact. No temporary breakpoint fires in guest USB initialization
+`0x0027D365` -> `0x0027D0D1` -> `0x0027D3A7`, control transfers, or input reports.
+No ISR is connected on vectors 1/2; pad address/configuration and script epoch
+remain zero, with script count `-1` (uninitialized). Effective hardware-info
+bytes are `00 00 00 00 A1 B1 00 00`, which would allow the known initializer's
+MCP-revision branch if it were called. The next input boundary is why the
+guest initializer is not reached, rather than fabricated report delivery.
+
+The same run's supported `RECOMP_FRAME_TRACE=<flag-file>` captures explicit
+black-quad and gray-outline guest batches matching the rectangle. PVIDEO is
+disabled in both sampled states. Vulkan consumes raw method-shadow blend
+state; stale legacy `s_gpu.rs.blend_*` diagnostics do not prove a Vulkan blend
+bug. Later font-like batches need their actual vertex/program state inspected
+before assigning a rendering cause. Keep the guest panel intact while its
+state and unreadable text are diagnosed.
 
 An earlier probe retriggered a source breakpoint 492 times and another
 aborted in a debugger wrapper. Those runs do not establish a DSP or GPU

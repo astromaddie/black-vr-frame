@@ -4,5 +4,23 @@
     "flags": 2,
     "seen": "unresolved",
     "source": "icall-feedback"
+  },
+  {
+    "start": "0x0011C1A0",
+    "flags": 2,
+    "seen": "unresolved",
+    "source": "icall-feedback"
+  },
+  {
+    "start": "0x0011CA90",
+    "flags": 2,
+    "seen": "unresolved",
+    "source": "icall-feedback"
+  },
+  {
+    "start": "0x0011FC60",
+    "flags": 2,
+    "seen": "unresolved",
+    "source": "icall-feedback"
   }
 ]
