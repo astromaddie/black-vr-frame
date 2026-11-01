@@ -269,7 +269,9 @@ static int initialize_runtime(const char *game_dir, const char *save_dir,
      * on a partial failure. From this point onward the whole process owns
      * reclamation of the shared memory and runtime state. */
     s_background_runtime_may_be_active = 1;
-    g_apu_state = mcpx_apu_init_standalone((uint8_t *)xbox_GetMemoryBase());
+    /* BLACK connects its DirectSound ISR directly at vector 6. */
+    g_apu_state = mcpx_apu_init_standalone_with_irq_vector(
+        (uint8_t *)xbox_GetMemoryBase(), 6u);
     if (!g_apu_state) {
         fprintf(stderr, "[FATAL] MCPX APU initialization failed\n");
         return 0;

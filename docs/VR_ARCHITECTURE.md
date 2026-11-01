@@ -72,11 +72,13 @@ input hashes, seeds, sections and the differences from the PC generation path.
 These counts establish generation only. Reachable unresolved targets and
 unsupported instructions must be diagnosed from the actual retail path.
 
-The native APU currently supplies a voice mixer with approximate passthrough
-mixdown. GP/EP DSP programs are not executed. BLACK's original runtime has a
-separate DSP implementation; native audio fidelity and any DSP-dependent boot
-behavior require verification. Do not force completion acknowledgements to
-claim that a DSP program ran.
+The native APU supplies a voice mixer with approximate passthrough mixdown.
+The current candidate also executes GP/EP programs through a portable DSP56300
+interpreter, imported with its license notices from the committed native Tron
+runtime. Synthetic instruction, DMA, physical-address alias, failure, reset and
+IRQ-routing tests pass on Frame. BLACK's own firmware execution and processed
+audio fidelity still require retail verification. Do not force completion
+acknowledgements to claim that a DSP program ran.
 
 Camera-production, first-person weapon ownership, and a second world-render
 pass exist in the original PC project. They have not yet been adapted to the
@@ -109,9 +111,19 @@ worker activity continues: kernel/indirect-call counters advanced from
 3,332/28,255 to 5,393/30,316. Those aggregate counters do not establish main
 thread progress. No draw, clear, pixel or frame capture was produced.
 
-The native DSP stub does not execute the uploaded program. Evaluate the
-existing native C DSP implementation and BLACK's original implementation
-against this actual command path; do not force the command word to zero.
+A subsequent live breakpoint measured the command address as `0x837A4810`
+(physical `0x037A4810`). The breakpoint stopped after the command store; the
+word value was not captured successfully in that run.
+
+The DSP candidate replaces the native stub with real GP/EP program execution
+and DMA through the runtime's physical resolver. BLACK selects IRQ vector 6
+explicitly, while other callers retain the default vector 5. The native build
+passes `apu_dsp_integration`, `apu_mixdown_all`, `apu_mixdown_two_bins` and
+`black_ac97` with completion-acknowledgement overrides unset. Its executable
+SHA-256 is
+`0fc480022971492f98c4f89a63c5eb82a498066f037659fb67d1863e3884d9e6`.
+The next bounded retail probe will check the actual command writer and main
+thread progress. This candidate has not yet established a rendered frame.
 
 `stmxcsr`, `ldmxcsr` and `wbinvd` were also reached as no-op instructions.
 Their semantics remain separate gaps to audit on the reached retail path.
