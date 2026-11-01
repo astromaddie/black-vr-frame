@@ -88,79 +88,106 @@ assumed to transfer between lifter versions.
 
 ## Current retail probe
 
-The initial headless probe loaded all 13 retail sections and entered
-`0x00025A3F`. GDB located a DirectSound AC97 reset spin in `sub_002228D9`:
-the guest wrote RR, loaded it once, and spun on the cached value. Asynchronous
-reset-bit clearing could not satisfy that loop.
-
-`frame/ac97.c` now routes the existing AC97 backing page through native MMIO.
-Reset writes clear only RR bit `0x02` synchronously for all eight modeled
-channel control bytes, including overlapping 16/32-bit writes. Other control
-bits, neighboring registers and the codec-ready status are preserved. The
-production-model C test passes in Release, ASan/UBSan and on Frame through
-CTest. Run it in the native build with:
+The native host loads all 13 retail sections and enters `0x00025A3F`.
+`frame/ac97.c` fixes the reached cached-reset loop in `sub_002228D9` by
+clearing RR bit `0x02` synchronously on AC97 control writes. It preserves the
+other bits and neighboring registers. Production-model tests pass in Release,
+ASan/UBSan and native Frame CTest:
 
 ```sh
 ctest --test-dir build-frame -R '^black_ac97$' --output-on-failure
 ```
 
-The updated executable SHA-256 is
-`24f5c48c236443f0ba16aaf6d5c293878fbfff3ccd54e5a2b4fe65a59f67626f`.
-Two GDB samples now place the main thread in `sub_0021BF86`, waiting on a
-DirectSound command word at `loc_0021C0ED`, after the upload path. Timer and
-worker activity continues: kernel/indirect-call counters advanced from
-3,332/28,255 to 5,393/30,316. Those aggregate counters do not establish main
-thread progress. No draw, clear, pixel or frame capture was produced.
+The real DSP implementation also passes `apu_dsp_integration`,
+`apu_mixdown_all` and `apu_mixdown_two_bins` on Frame. A retail hardware
+watchpoint captured the command at guest `0x837A4810` changing from `3` to `0`
+in the APU worker through `apu_copy_phys` -> `scatter_gather_rw` ->
+`dsp_dma_run` -> DSP `MOVEP` execution. The main thread left that command loop.
+No completion-acknowledgement override was enabled.
 
-A subsequent live breakpoint measured the command address as `0x837A4810`
-(physical `0x037A4810`). The breakpoint stopped after the command store; the
-word value was not captured successfully in that run.
-
-The DSP candidate replaces the native stub with real GP/EP program execution
-and DMA through the runtime's physical resolver. The native build
-passes `apu_dsp_integration`, `apu_mixdown_all`, `apu_mixdown_two_bins` and
-`black_ac97` with completion-acknowledgement overrides unset. Its executable
-SHA-256 is
-`0fc480022971492f98c4f89a63c5eb82a498066f037659fb67d1863e3884d9e6`.
-
-The corrected bounded retail probe captured the live command value `3`, then
-a hardware data watchpoint captured `0` written by the APU worker through
-`apu_copy_phys` -> `scatter_gather_rw` -> `dsp_dma_run` -> DSP `MOVEP` execution.
-The main thread left the command spin. The connected KINTERRUPT at guest
-`0x00224C60` contains routine `0x00222C67`, context `0x01102370` and vector 6.
-Timed snapshots showed FECTL `0x100F` (free-running), ISTS `0`, IEN `0xD9`,
-no asserted IRQ lines and raised IRQL count `0`. Both timed samples place
-Thread 1 in `sub_0026CBA0` at guest `0x0026CBB0`, polling PGRAPH's pattern
-color register against a guest progress-marker word. The infinite
-`NtWaitForSingleObjectEx` is a separate worker (Thread 10). The probe reached
-nine clears and four draw batches, but no frame capture. Software rasterizer
-pixel counters alone do not establish Vulkan output. Gameplay remains
-unverified; the GPU progress-marker predicate is the next diagnostic boundary.
-
-That ELF used an incorrect APU vector-6 override. The original host explicitly
-connects `XBOX_APU_VECTOR` (5); vector 6 belongs to AC97. Current source restores
-the runtime's default vector 5. The original guest APU ISR `0x0021D042` calls
-`0x0021CFA6`, which reads `0xFE801000`; the vector-6 ISR calls `0x00222B3A`,
-which reads `0xFEC00130`. The corrected native build passes `black_ac97` and
-has SHA-256
+That first DSP ELF used a vector-6 APU override, which source review corrected.
+The original host's `XBOX_APU_VECTOR` is 5: guest ISR `0x0021D042` calls
+`0x0021CFA6`, which reads `0xFE801000`. The vector-6 ISR is AC97 and reads
+`0xFEC00130`. Current source uses the native initializer's default vector 5.
+The corrected build passes `black_ac97` and has SHA-256
 `c2b341346ea2bd0c0c07a84bf7da1e40dda217326b93bf668ab128f9c7b0cd14`.
-The DSP completion above remains valid, but a retail probe must still verify
-the corrected routing. Idle IRQ status alone did not establish that the route
-was correct.
+Its bounded retail probe passes DSP initialization and produces one actual
+Vulkan flip and capture: a black screen with a thin rectangular outline.
+This is not a useful menu or gameplay baseline.
 
-An earlier DSP probe incorrectly repeated its source breakpoint 492 times.
-That perturbed run does not establish a DSP failure. The corrected diagnostic
-uses a temporary source breakpoint and a confirmed hardware watchpoint,
-disabling it after the first completion and resuming the same process.
+The semaphore baseline stalled in a GPU progress-marker wait in Thread 1 at
+`sub_0026CBA0` / guest `0x0026CBB0`. Both timed samples show:
 
-`stmxcsr`, `ldmxcsr` and `wbinvd` were also reached as no-op instructions.
-Their semantics remain separate gaps to audit on the reached retail path.
+- Fence word at guest `0x82FDE000`: `3`.
+- PGRAPH pattern color at `0xFD400B10`: `0x5FC5D9AC`.
+- Actual loop predicate `((word << 2) ^ pattern_color) & 0x7C`: `0x20`.
+- USER PUT and GET: both `0x02FE2EEC`.
+- Pushbuffer scanner: 4,028 words, zero unknown words, one jump.
+- Vulkan flip count and executor flip count: both one.
 
-The diagnostic uses `RECOMP_VK_HEADLESS=1`,
-`RECOMP_GL_DUMP=prefix,interval` (the Vulkan path retains this legacy name),
-and an isolated `--save-dir`. Suppress host audio output with `RECOMP_AUDIO=0`
-and `SDL_AUDIODRIVER=dummy`; keep APU emulation initialized. Shared-device
-booking, owned-process cleanup and preserved speaker states are required.
+DWARF optimized out `L_esi` and `L_edx`; the predicate is recovered from the
+exact ELF's disassembly and live ARM64 operand registers, with the ELF hash
+pinned by the supervisor. The infinite `NtWaitForSingleObjectEx` belongs to
+worker Thread 10, not main. Software rasterizer pixel counters do not measure
+Vulkan output.
+
+The final ring contains pattern writes with parameters `0x5FC5D5A4` and
+`0x5FC5D9AC`, paired with Kelvin semaphore releases `9` and `0xB`; their low
+marker bits agree. The previous native executor only performed a release when
+its manual `s_sem_va` destination was nonzero, but the standalone host never
+called the destination setter. `nv2a_semaphore.c` now resolves the context
+handle through RAMHT/PRAMIN,
+applies the DMA object's inclusive limit and offset, and maps the destination
+through the native physical resolver. The Vulkan backend flushes pending
+instanced draws and checks completion before publication; GL uses its context
+thread. Foreign subchannels, unaligned destinations, out-of-range descriptors
+and failed synchronization do not publish a semaphore. Release and ASan/UBSan
+tests pass locally, and the native semaphore and AC97 CTests both pass.
+
+The resulting ARM64 ELF has SHA-256
+`cb1d5feeb93618956ea1d6da960a3ed988d1fe9ec26e2e7aac38c4acfd250aa1`.
+Retail observation establishes the old predicate passing: fence word `5`,
+pattern color `0x5FBE4C14`, masked predicate `0`. The runtime's context handle
+is `8`, offset `0`, and manual override `0`. Main leaves the old spin and the
+same bounded run reaches 301 Vulkan flips (199 and 301 at the timed samples),
+on Turnip Adreno 750. This count is boot-progress evidence, not a performance
+measurement: the probe includes GDB stops, frame readbacks and intro decoding.
+
+The captures progress from black to the intro/title artwork, with a centered
+opaque rectangle still obscuring the image. File tracing opens
+`videos/LO_N_US.xmv` then `videos/AK_N.xmv`; main is sampled in XMV conversion
+`sub_002401D2`. A separately decoded source video frame does not contain that
+rectangle. This is not yet an interactive menu or playable baseline. The same
+run reaches unresolved indirect targets `0x0011FC60`, `0x0011C1A0` and
+`0x0011CA90`; investigate real function boundaries before adding code-generation
+seeds. Do not hardcode captured semaphore addresses or bypass waits.
+
+The native input path supports SDL pads and emulated OHCI/XID reports.
+The startup count of two pads is capacity, not proof of attached physical
+controllers. Headless mode retains USB reporting. Existing scripted test input
+uses `RECOMP_PAD_SCRIPT='4000:start:300,9000:a:200'` with times measured from the
+first USB report; `RECOMP_PAD_LIVE` accepts appended input steps when its file
+exists before that report. Neither scripted menu navigation nor physical
+Steam-launched input has been accepted yet.
+
+An earlier probe retriggered a source breakpoint 492 times and another
+aborted in a debugger wrapper. Those runs do not establish a DSP or GPU
+failure. The valid probe uses a one-shot source breakpoint, two timed
+snapshots, read-only operand/ring capture and a hard process bound. The
+original scripts and compact evidence live in ignored `reports/`.
+
+`stmxcsr`, `ldmxcsr` and `wbinvd` were reached as no-op instructions. A bounded
+source audit found the sole MXCSR pair enables FTZ and its temporary stack
+values do not escape; no causal link to the current wait is established.
+Denormal behavior and ARM memory-order fidelity remain separate risks.
+
+Diagnostics use `RECOMP_VK_HEADLESS=1`, `RECOMP_GL_DUMP=prefix,interval`
+(the Vulkan path retains this legacy name), and an isolated `--save-dir`.
+For initial-image probes, interval 1 plus a supervisor capture limit avoids
+missing the first 299 flips. Suppress host audio with `RECOMP_AUDIO=0` and
+`SDL_AUDIODRIVER=dummy`; keep APU emulation initialized. Use the canonical
+shared-device booking, clean up the owned process group and verify both
+speaker sinks retain their prior mute and volume state before release.
 
 ## Stereo gate and draw inventory
 
