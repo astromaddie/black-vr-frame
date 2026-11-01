@@ -8,8 +8,9 @@ The independent `frame/` build leaves the original Windows project intact.
 
 The native host and generated BLACK code compile and link on Steam Frame as
 an AArch64 ELF, with all dynamic dependencies resolved. The focused memory
-layout check passes. The first retail probe enters the game code but stalls
-before any render submission. The next gate is initialization progress and
+layout check passes. A native AC97 MMIO model advances the retail game past
+the first reset spin. The current main-thread wait is in the DSP command
+path, before any render submission. The next gate is real DSP execution and
 controlled gameplay. This is a development port, not a playable release.
 
 ## Inputs and provenance
@@ -84,18 +85,38 @@ assumed to transfer between lifter versions.
 
 ## Current retail probe
 
-A 60-second headless probe loaded all 13 retail sections, entered
-`0x00025A3F`, and created the initial worker. It produced zero draws, clears
-or pixels, and no title/menu image. The GPU command stream reached
-`DMA_PUT = DMA_GET = 0x02FDF280` while controller initialization had not yet
-started. The supervisor terminated the process after the bound.
+The initial headless probe loaded all 13 retail sections and entered
+`0x00025A3F`. GDB located a DirectSound AC97 reset spin in `sub_002228D9`:
+the guest wrote RR, loaded it once, and spun on the cached value. Asynchronous
+reset-bit clearing could not satisfy that loop.
 
-`stmxcsr`, `ldmxcsr` and `wbinvd` were actually reached as no-op instructions.
-They are concrete semantic gaps; the cause of the initialization wait still
-requires a retail caller/predicate trace. No doorbell acknowledgement or
-forced guest success return was added.
+`frame/ac97.c` now routes the existing AC97 backing page through native MMIO.
+Reset writes clear only RR bit `0x02` synchronously for all eight modeled
+channel control bytes, including overlapping 16/32-bit writes. Other control
+bits, neighboring registers and the codec-ready status are preserved. The
+production-model C test passes in Release, ASan/UBSan and on Frame through
+CTest. Run it in the native build with:
 
-The current diagnostic uses the native renderer's `RECOMP_VK_HEADLESS=1`,
+```sh
+ctest --test-dir build-frame -R '^black_ac97$' --output-on-failure
+```
+
+The updated executable SHA-256 is
+`24f5c48c236443f0ba16aaf6d5c293878fbfff3ccd54e5a2b4fe65a59f67626f`.
+Two GDB samples now place the main thread in `sub_0021BF86`, waiting on a
+DirectSound command word at `loc_0021C0ED`, after the upload path. Timer and
+worker activity continues: kernel/indirect-call counters advanced from
+3,332/28,255 to 5,393/30,316. Those aggregate counters do not establish main
+thread progress. No draw, clear, pixel or frame capture was produced.
+
+The native DSP stub does not execute the uploaded program. Evaluate the
+existing native C DSP implementation and BLACK's original implementation
+against this actual command path; do not force the command word to zero.
+
+`stmxcsr`, `ldmxcsr` and `wbinvd` were also reached as no-op instructions.
+Their semantics remain separate gaps to audit on the reached retail path.
+
+The diagnostic uses `RECOMP_VK_HEADLESS=1`,
 `RECOMP_GL_DUMP=prefix,interval` (the Vulkan path retains this legacy name),
 and an isolated `--save-dir`. Suppress host audio output with `RECOMP_AUDIO=0`
 and `SDL_AUDIODRIVER=dummy`; keep APU emulation initialized. Shared-device

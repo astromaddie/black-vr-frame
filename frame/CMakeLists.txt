@@ -17,6 +17,12 @@ if(NOT EXISTS "${BLACK_GEN_DIR}/recomp_funcs.h"
         "python frame/generate.py --output '${BLACK_GEN_DIR}' first.")
 endif()
 
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(black_ac97_test ac97.c tests/test_ac97.c)
+    add_test(NAME black_ac97 COMMAND black_ac97_test)
+endif()
+
 # This host starts flat on Steam Frame. XR stays disabled until the flat game
 # reaches the title's actual menu/gameplay path.
 set(XBOXRECOMP_VULKAN ON CACHE BOOL "Use the native Vulkan renderer" FORCE)
@@ -32,6 +38,7 @@ if(NOT BLACK_GENERATED_SOURCES)
 endif()
 
 add_executable(black_frame
+    ac97.c
     main.c
     native_hooks.c
     ${BLACK_GENERATED_SOURCES}

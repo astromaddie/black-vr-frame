@@ -12,6 +12,7 @@
 
 #include <xbox/xboxrecomp.h>
 #include <xbox/recomp_regs.h>
+#include "ac97.h"
 #include "nv2a_vk.h"
 #include "ohci.h"
 
@@ -37,6 +38,7 @@ static int s_memory_ready;
 static int s_kernel_ready;
 static int s_background_runtime_may_be_active;
 static int s_cleanup_registered;
+static BlackAc97Model s_ac97;
 
 /* The current runtime has no cooperative cancel entry for its guest, OHCI,
  * and renderer threads. Leave process signals at their OS defaults. Once APU
@@ -249,6 +251,18 @@ static int initialize_runtime(const char *game_dir, const char *save_dir,
     g_xbox_mem_offset = xbox_GetMemoryOffset();
     fprintf(stderr, "[BOOT] Xbox memory offset %+td\n", g_xbox_mem_offset);
 
+    /* MemoryLayoutInit creates the plain MCPX backing page and sets the
+     * codec-ready bit under RECOMP_AC97_READY=plain. Keep that page intact;
+     * route guest AC97 accesses through the write-time RR reset model. */
+    if (!black_ac97_init(
+            &s_ac97,
+            (uint8_t *)((uintptr_t)BLACK_AC97_MMIO_BASE
+                        + (uintptr_t)g_xbox_mem_offset),
+            BLACK_AC97_PAGE_SIZE)) {
+        fprintf(stderr, "[FATAL] could not initialize AC97 MMIO backing page\n");
+        return 0;
+    }
+
     /* The DSOUND section is generated with MMIO accessors, so its accesses
      * reach the real APU model without host fault traps. */
     /* APU initialization can start worker threads before returning, including
@@ -263,6 +277,13 @@ static int initialize_runtime(const char *game_dir, const char *save_dir,
     if (xbox_MmioRegister(BLACK_APU_MMIO_BASE, BLACK_APU_MMIO_END,
                           apu_mmio_read, apu_mmio_write, g_apu_state) != 0) {
         fprintf(stderr, "[FATAL] could not register BLACK APU MMIO window\n");
+        return 0;
+    }
+    if (xbox_MmioRegister(BLACK_AC97_MMIO_BASE,
+                          BLACK_AC97_MMIO_BASE + BLACK_AC97_PAGE_SIZE,
+                          black_ac97_mmio_read, black_ac97_mmio_write,
+                          &s_ac97) != 0) {
+        fprintf(stderr, "[FATAL] could not register BLACK AC97 MMIO window\n");
         return 0;
     }
 
