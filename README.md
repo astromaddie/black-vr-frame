@@ -1,5 +1,9 @@
 # Black 2006 Recomp
 
+> **Steam Frame development branch:** the native ARM64/Vulkan port is under `frame/`.
+> See [native build instructions and current status](docs/VR_ARCHITECTURE.md).
+> The original PC instructions below remain available; they describe a separate build.
+
 An experimental Windows recompilation of the original Xbox release of
 **BLACK (2006)**, built with XboxRecomp. It includes a Direct3D 11 renderer,
 keyboard and mouse controls, XInput controller support, video settings, a PC

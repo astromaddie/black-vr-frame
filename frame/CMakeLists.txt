@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.20)
+project(black_frame LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS ON)
+
+set(XBOXRECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/frame-runtime"
+    CACHE PATH "Pinned native Xbox runtime")
+set(BLACK_GEN_DIR "${CMAKE_BINARY_DIR}/gen" CACHE PATH
+    "Directory produced by frame/generate.py")
+
+if(NOT EXISTS "${BLACK_GEN_DIR}/recomp_funcs.h"
+   OR NOT EXISTS "${BLACK_GEN_DIR}/recomp_dispatch.c")
+    message(FATAL_ERROR
+        "Missing BLACK generated code in '${BLACK_GEN_DIR}'. Run "
+        "python frame/generate.py --output '${BLACK_GEN_DIR}' first.")
+endif()
+
+# This host starts flat on Steam Frame. XR stays disabled until the flat game
+# reaches the title's actual menu/gameplay path.
+set(XBOXRECOMP_VULKAN ON CACHE BOOL "Use the native Vulkan renderer" FORCE)
+set(NV2A_VK_XR OFF CACHE BOOL "Keep the first host flat" FORCE)
+add_subdirectory("${XBOXRECOMP_DIR}" "${CMAKE_BINARY_DIR}/frame-runtime")
+
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+
+file(GLOB BLACK_GENERATED_SOURCES CONFIGURE_DEPENDS
+    "${BLACK_GEN_DIR}/*.c")
+if(NOT BLACK_GENERATED_SOURCES)
+    message(FATAL_ERROR "No generated BLACK C sources in '${BLACK_GEN_DIR}'.")
+endif()
+
+add_executable(black_frame
+    main.c
+    native_hooks.c
+    ${BLACK_GENERATED_SOURCES}
+)
+target_link_libraries(black_frame PRIVATE xboxrecomp OpenSSL::Crypto m)
+target_include_directories(black_frame PRIVATE
+    "${BLACK_GEN_DIR}"
+    "${XBOXRECOMP_DIR}/include"
+)
+
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    # The lifted code models x86 signed char, wrapping integer arithmetic and
+    # non-contracted floating-point operations. Keep the chunks at the
+    # runtime's known, bounded optimization level.
+    set_source_files_properties(${BLACK_GENERATED_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "-O1;-w;-fno-strict-aliasing;-fwrapv;-fsigned-char;-ffp-contract=off")
+    target_compile_options(black_frame PRIVATE -fsigned-char -ffp-contract=off)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+        target_compile_options(black_frame PRIVATE -march=armv8.2-a+crypto)
+    endif()
+endif()
