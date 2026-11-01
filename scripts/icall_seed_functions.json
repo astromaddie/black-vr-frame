@@ -58,5 +58,11 @@
     "flags": 2,
     "seen": "unresolved",
     "source": "xpp-report-descriptor"
+  },
+  {
+    "start": "0x001D6EF0",
+    "flags": 2,
+    "seen": "unresolved",
+    "source": "mission-loader-runtime"
   }
 ]
