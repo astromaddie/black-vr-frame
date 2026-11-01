@@ -9,10 +9,12 @@ The independent `frame/` build leaves the original Windows project intact.
 The native host and generated BLACK code compile and link on Steam Frame as
 an AArch64 ELF, with all dynamic dependencies resolved. AC97 reset handling,
 real DSP execution and Kelvin DMA semaphore completion advance the retail
-game into intro-video rendering on the Adreno GPU. A bounded probe reaches
-359 Vulkan flips; captures still have a centered opaque rectangle. Virtual USB
-now configures and returns scripted button reports. Interactive menus, physical
-input, first-mission gameplay and audio remain unverified.
+game into video rendering on the Adreno GPU. Scripted player-one input reaches
+the ready main menu, difficulty selection and the first mission's cinematic.
+A corrected x87 flag translation removes the opaque rectangle from new title
+and movie captures; BLACK, PRESS START and the copyright are visible.
+Physical input, interactive first-mission gameplay, audio fidelity, saves and
+worn output remain unverified. OpenXR and stereo are off.
 This is a development port, not a playable release.
 
 ## Inputs and provenance
@@ -408,13 +410,12 @@ scripts and compact logs are in ignored `reports/ui-point-registers/`, log
 SHA-256 `e816083ad76300304bf4e05863f66aaa001d97f9d2b5905334c4b44090948816`.
 
 A direct raw-register lookup capture finds text `1234567890...` with a null
-font field in its argument object and a null selected glyph record. This is
-an early warm-up draw before the external font reads; it does not establish
-the persistent panel's cause. The guest subsequently reads both Big.bin and
-Small.bin successfully. Windows' host menu fonts do not populate this guest
-field, and a bounded source comparison found no missing font hook. Trace the
-later guest font assignment/lookup before changing the renderer or importing
-host UI. Raw lookup log SHA-256:
+font field in its argument object and a null selected glyph record. That
+object also persists after the external font reads; the early capture alone
+does not establish the persistent panel's cause. The guest reads both Big.bin
+and Small.bin successfully. Windows' host menu fonts do not populate this
+guest field, and a bounded source comparison found no missing font hook.
+Raw lookup log SHA-256:
 `7363360e56d779b91b293b762af04665a153e3fba2b6de4a22ff159194ab6736`.
 
 At flip 1,000 a later lookup has valid Small.bin data at `0x81092000` and
@@ -422,11 +423,82 @@ selects a nonzero copyright glyph record. A separate Vulkan batch at flip
 2,210 has 254 vertices, 158 distinct XY positions, finite UVs and opaque gray
 vertex color; 82 strip triangles have nonzero area. Its actual vertex program
 and register-combiner fragment shader support screen-space textured font
-drawing, with source-alpha blending. The early collapsed warm-up batch is
-therefore insufficient to diagnose the persistent blank panel. Texture
-binding and depth content still require direct checks. Capture log SHA-256:
+drawing, with source-alpha blending. The early collapsed batch is therefore
+insufficient to diagnose the persistent blank panel. Capture log SHA-256:
 `27daa523bd41dc34fa7d7b0cfeda0355c760131b365006af6587286db72e63cd`,
 compact inputs in ignored `reports/valid-font-batch/`.
+
+A subsequent capture establishes the actual bound Small.bin DXT3 atlas:
+128x256, 32,768 bytes, byte-identical to the retail font texture (SHA-256
+`8f155d028c1bd9ccd31d32d0122113b1b894a090637032a0804031159060fa63`).
+The completed presented frame at flip 3,000 shows the copyright correctly.
+The central panel is separate guest quad/line rendering, with the video
+overlay disabled. General font rendering and presentation therefore work;
+these checks do not establish the remaining panel's cause. Compact evidence
+is in ignored `reports/font-present/` and `reports/panel-text-inventory2/`.
+
+## Natural movie completion and mission entry
+
+A 190-second read-only front-end probe completes `C_N_US.xmv` (133.184 seconds)
+and `02_N.xmv` (33.28 seconds), reaching ready `blacktitlemenu2` by 185 seconds.
+A separate 270-second run sends A at 195/200/205/210 seconds. Its sampled
+pages advance from the main menu to `Difficulty` at 200 seconds and
+`FMVPlayer` at 205 seconds, opening `03_N.xmv` (142.245 seconds). The run ends
+during that cinematic. Movement/fire bytes arriving during it do not prove
+interactive gameplay. A mission acceptance run needs to cover that full
+clip, loading and actual movement/combat afterward. Evidence is in ignored
+`reports/mission-menu-smoke/`; isolated probe saves were removed.
+
+The post-NEON 190-second run also provides a valid 19.868-second CPU profile
+during `IntroCredits`, with 3,141 samples and zero lost samples. Its main-TID
+report retains the original per-event denominator: it is not normalized to
+main-thread samples and cannot be compared as a main-thread percentage with
+the earlier converter profile. The clip and executable differ as well. No
+further optimization decision follows from those percentages. Finalized raw
+data was removed after preserving hashes and compact reports under ignored
+`reports/post-neon-profile/`.
+
+## x87 compare flags and hidden UI objects
+
+The generated display traversal at `0x00102840` tests visibility bit 20 via
+`FILD; FLDZ; FXCH; FUCOMPI; FSTP; LAHF; TEST AH,0x44; JNP`. The native lifter
+previously left LAHF as a comment because its x87 condition map lacked the
+architecturally cleared sign flag. Stale AH then made the hidden-object path
+continue drawing. This is a concrete translation defect; it does not by
+itself prove that every observed panel comes from a hidden object. The
+sampled template text object's own visibility bit is set, and ancestor
+visibility still matters.
+
+Native runtime `673e000` supplies the cleared sign flag for the six x87
+compare-to-EFLAGS spellings, allowing the existing LAHF builder to emit the
+correct AH value. SAHF and production SSE behavior are unchanged. A compiled
+regression uses the actual translated visibility sequence, including stale
+AH and hidden/visible flags; a second check covers less/equal/greater/unordered
+outcomes and all six spellings. Nearby FPU, FCMOV and SSE checks pass. Claude's
+bounded source review found no concrete correctness issue in this change.
+The original Windows toolkit independently has an explicit equivalent x87
+LAHF fix, with a BLACK movie-clock reproduction at `0x000C4626` documented in
+its source.
+
+Full regeneration on Frame translates 13,754/13,754 functions with zero
+failures, retaining 65 static stubs and 110 no-op instructions. Four generated
+chunks change, adding 15 emitted LAHF operations. The actual `0x00102840`
+visibility gate now writes AH. The native build and all three CTests pass,
+with dynamic dependencies resolved. ELF SHA-256:
+`d1719a1b2360bb5d4a3bb7873c26eb2d8ca8b8f00ef3effd31b40d36d8978cd3`,
+Build ID `daa8f475febb7c1dc9df93e3f23205d12e47e9b0`.
+
+A 45-second headless run sends no scripted buttons, reaches `PressStart`
+and then the attract cinematic, and verifies 3,000/3,000 XMV calls with zero
+mismatches. Completed frame 3,600 visibly shows BLACK, PRESS START and the
+copyright without the formerly empty center panel; logo and movie captures
+also render without it. This establishes a title/UI improvement, not mission
+gameplay. The process group is empty after bounded shutdown. The harness's
+raw `audio_unchanged=false` is retained: its text comparator accidentally
+included the transient `wpctl` client PID. Independent direct checks confirm
+unchanged speaker and EQ volumes (61%/90%) and both mute states false; the
+probe never changed either output. Compact evidence is in ignored
+`reports/x87-native-integration/`.
 
 ## Stereo gate and draw inventory
 
