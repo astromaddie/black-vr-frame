@@ -7,6 +7,7 @@
 #include "recomp_types.h"
 
 void sub_002401D2(void);
+void sub_000C4570(void);
 
 enum { MAX_DIAGNOSTICS = 50 };
 
@@ -19,6 +20,8 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
     /* This decoder is a localized, opt-in replacement with generated fallback. */
     if (xbox_va == 0x002401D2u)
         return sub_002401D2;
+    if (xbox_va == 0x000C4570u)
+        return sub_000C4570;
     (void)xbox_va;
     return NULL;
 }

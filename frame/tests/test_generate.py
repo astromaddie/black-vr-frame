@@ -42,6 +42,36 @@ class NativeGenerationTests(unittest.TestCase):
             "kind": "generated_fallback_wrapper",
         }])
 
+    def test_generator_audits_both_manual_sources_and_combined_scanner_input(self):
+        toolkit = generate.ROOT / "third_party/frame-runtime"
+        sources, overrides = generate.audit_manual_sources(toolkit)
+        self.assertEqual([item["path"] for item in sources], [
+            "frame/xmv_convert.c", "frame/movie_skip.c",
+        ])
+        self.assertEqual([item["sha256"] for item in sources], [
+            generate.sha256_file(generate.MANUAL_SOURCE),
+            generate.sha256_file(generate.MOVIE_SKIP_SOURCE),
+        ])
+        self.assertEqual(overrides, [
+            {
+                "address": "0x002401D2",
+                "symbol": "sub_002401D2",
+                "source": "frame/xmv_convert.c",
+                "kind": "generated_fallback_wrapper",
+            },
+            {
+                "address": "0x000C4570",
+                "symbol": "sub_000C4570",
+                "source": "frame/movie_skip.c",
+                "kind": "generated_fallback_wrapper",
+            },
+        ])
+        with tempfile.TemporaryDirectory() as temporary:
+            scanner_input = generate.write_manual_scan_source(
+                Path(temporary) / "combined-manual.c"
+            )
+            generate.validate_manual_scan_source(toolkit, scanner_input)
+
     def test_manifest_requires_manual_input_for_schema_two_but_accepts_legacy(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
@@ -73,13 +103,88 @@ class NativeGenerationTests(unittest.TestCase):
                     "sha256": "not-a-sha256",
                 }),
                 ("manual_overrides", []),
-                ("generation_schema_version", 3),
+                ("generation_schema_version", 4),
             ):
                 with self.subTest(field=field):
                     candidate = dict(report)
                     candidate[field] = invalid
                     manifest.write_text(json.dumps(candidate), encoding="utf-8")
                     self.assertFalse(generate._valid_generation_manifest(output))
+
+    def test_manifest_schema_three_tracks_both_manual_wrappers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            self.write_generation_report(output)
+            manifest = output / "generation-report.json"
+            report = json.loads(manifest.read_text(encoding="utf-8"))
+            report.update({
+                "generation_schema_version": 3,
+                "manual_sources": [
+                    {"path": "frame/xmv_convert.c", "sha256": "a" * 64},
+                    {"path": "frame/movie_skip.c", "sha256": "b" * 64},
+                ],
+                "manual_overrides": [
+                    {
+                        "address": "0x002401D2",
+                        "symbol": "sub_002401D2",
+                        "source": "frame/xmv_convert.c",
+                        "kind": "generated_fallback_wrapper",
+                    },
+                    {
+                        "address": "0x000C4570",
+                        "symbol": "sub_000C4570",
+                        "source": "frame/movie_skip.c",
+                        "kind": "generated_fallback_wrapper",
+                    },
+                ],
+            })
+            manifest.write_text(json.dumps(report), encoding="utf-8")
+            self.assertTrue(generate._valid_generation_manifest(output))
+
+            report["manual_sources"].pop()
+            manifest.write_text(json.dumps(report), encoding="utf-8")
+            self.assertFalse(generate._valid_generation_manifest(output))
+
+    def test_generated_manual_wrappers_require_unique_fallback_bodies(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            generated = Path(temporary)
+            (generated / "recomp_funcs.h").write_text(
+                "void sub_00025A3F(void);\n"
+                "void sub_002401D2_gen(void);\n"
+                "void sub_000C4570_gen(void);\n",
+                encoding="utf-8",
+            )
+            (generated / "recomp_dispatch.c").write_text(
+                "{ 0x00025A3Fu, (recomp_func_t)sub_00025A3F },\n",
+                encoding="utf-8",
+            )
+            (generated / "recomp_0000.c").write_text(
+                "void sub_00025A3F(void) {}\n"
+                "void sub_002401D2_gen(void) {}\n"
+                "void sub_000C4570_gen(void) {}\n",
+                encoding="utf-8",
+            )
+            overrides = [
+                {"symbol": "sub_002401D2"},
+                {"symbol": "sub_000C4570"},
+            ]
+            symbol, _ = generate.validate_generated_output(
+                generated, {"failed": 0, "unresolved_stubs": 0},
+                manual_overrides=overrides,
+            )
+            self.assertEqual(symbol, "sub_00025A3F")
+
+            (generated / "recomp_0000.c").write_text(
+                "void sub_00025A3F(void) {}\n"
+                "void sub_002401D2_gen(void) {}\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(generate.GenerationError,
+                                        "sub_000C4570_gen"):
+                generate.validate_generated_output(
+                    generated, {"failed": 0, "unresolved_stubs": 0},
+                    manual_overrides=overrides,
+                )
 
     def test_wrong_xbe_hash_is_rejected_before_output_change(self):
         with tempfile.TemporaryDirectory() as temporary:

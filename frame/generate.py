@@ -24,6 +24,17 @@ MMIO_SECTIONS = "DSOUND,XPP,D3D,XGRPH,XMV"
 MANUAL_SOURCE = ROOT / "frame/xmv_convert.c"
 MANUAL_SOURCE_RELATIVE = Path("frame/xmv_convert.c")
 MANUAL_OVERRIDE_ADDRESS = 0x002401D2
+MOVIE_SKIP_SOURCE = ROOT / "frame/movie_skip.c"
+MOVIE_SKIP_SOURCE_RELATIVE = Path("frame/movie_skip.c")
+MOVIE_SKIP_OVERRIDE_ADDRESS = 0x000C4570
+MANUAL_SOURCE_SPECS = (
+    (MANUAL_SOURCE, MANUAL_SOURCE_RELATIVE, MANUAL_OVERRIDE_ADDRESS),
+    (MOVIE_SKIP_SOURCE, MOVIE_SKIP_SOURCE_RELATIVE,
+     MOVIE_SKIP_OVERRIDE_ADDRESS),
+)
+MANUAL_OVERRIDE_ADDRESSES = {
+    address for _, _, address in MANUAL_SOURCE_SPECS
+}
 REQUIRED_EXECUTABLE_SECTIONS = {
     "DSOUND", "WMADEC", "XMV", "XGRPH", "D3D", "XPP", "DOLBY"
 }
@@ -83,6 +94,68 @@ def audit_manual_source(toolkit: Path) -> tuple[dict, list[dict]]:
         "kind": "generated_fallback_wrapper",
     }]
     return source_record, overrides
+
+
+def _manual_scanner(toolkit: Path):
+    scanner_path = toolkit / "tools/recomp/manual_scan.py"
+    if not scanner_path.is_file():
+        raise GenerationError(
+            f"native manual-wrapper scanner is missing: {scanner_path}"
+        )
+    try:
+        return runpy.run_path(str(scanner_path))["scan"]
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        raise GenerationError(f"could not load native manual scanner: {exc}") from exc
+
+
+def audit_manual_sources(toolkit: Path) -> tuple[list[dict], list[dict]]:
+    """Audit each manual source against its one exact wrapped override."""
+    scan = _manual_scanner(toolkit)
+    sources = []
+    overrides = []
+    for source, relative, address in MANUAL_SOURCE_SPECS:
+        if not source.is_file():
+            raise GenerationError(f"BLACK manual source is missing: {source}")
+        skip, wrapped, referenced = scan(str(source))
+        expected = {address}
+        if skip != expected or wrapped != expected or referenced != expected:
+            raise GenerationError(
+                "native manual source must contain only its audited wrapped "
+                f"override 0x{address:08X} in {relative}; scanner returned "
+                f"skip={sorted(skip)}, wrapped={sorted(wrapped)}, "
+                f"referenced={sorted(referenced)}"
+            )
+        sources.append({"path": relative.as_posix(),
+                        "sha256": sha256_file(source)})
+        overrides.append({
+            "address": f"0x{address:08X}",
+            "symbol": f"sub_{address:08X}",
+            "source": relative.as_posix(),
+            "kind": "generated_fallback_wrapper",
+        })
+    return sources, overrides
+
+
+def write_manual_scan_source(destination: Path) -> Path:
+    """Make one scanner input without moving or combining production modules."""
+    destination.write_text(
+        "\n\n".join(source.read_text(encoding="utf-8")
+                       for source, _, _ in MANUAL_SOURCE_SPECS) + "\n",
+        encoding="utf-8",
+    )
+    return destination
+
+
+def validate_manual_scan_source(toolkit: Path, source: Path) -> None:
+    """Require the combined recomp scanner input to contain both wrappers."""
+    skip, wrapped, referenced = _manual_scanner(toolkit)(str(source))
+    expected = MANUAL_OVERRIDE_ADDRESSES
+    if skip != expected or wrapped != expected or referenced != expected:
+        raise GenerationError(
+            "combined native manual source does not match audited wrappers: "
+            f"skip={sorted(skip)}, wrapped={sorted(wrapped)}, "
+            f"referenced={sorted(referenced)}"
+        )
 
 
 def validate_xbe(path: Path) -> str:
@@ -211,7 +284,8 @@ def run_tool(toolkit: Path, module: str, *args: Path | str) -> None:
 
 
 def validate_generated_output(
-    generated: Path, summary: dict, title_entry: int = ENTRY_POINT
+    generated: Path, summary: dict, title_entry: int = ENTRY_POINT,
+    manual_overrides: list[dict] | None = None,
 ) -> tuple[str, list[str]]:
     dispatch_path = generated / "recomp_dispatch.c"
     functions_path = generated / "recomp_funcs.h"
@@ -224,8 +298,8 @@ def validate_generated_output(
         raise GenerationError(
             f"generated dispatch must contain one entry 0x{title_entry:08X}; found {len(entries)}"
         )
-    if not re.search(rf"\b{re.escape(entries[0])}\s*\(void\)",
-                     functions_path.read_text(encoding="utf-8")):
+    header = functions_path.read_text(encoding="utf-8")
+    if not re.search(rf"\b{re.escape(entries[0])}\s*\(void\)", header):
         raise GenerationError(f"dispatch entry {entries[0]} is not declared in recomp_funcs.h")
 
     failures = int(summary.get("failed", 0))
@@ -234,6 +308,34 @@ def validate_generated_output(
     source_chunks = list(generated.glob("recomp_[0-9][0-9][0-9][0-9].c"))
     if not source_chunks:
         raise GenerationError("lifter produced no translated source chunks")
+
+    for override in manual_overrides or ():
+        symbol = override["symbol"]
+        generated_symbol = f"{symbol}_gen"
+        prototype = re.compile(
+            rf"^\s*void\s+{re.escape(generated_symbol)}\s*\(\s*void\s*\)\s*;",
+            re.M,
+        )
+        definition = re.compile(
+            rf"^\s*void\s+{re.escape(generated_symbol)}\s*\(\s*void\s*\)\s*(?:\{{|$)",
+            re.M,
+        )
+        original_definition = re.compile(
+            rf"^\s*void\s+{re.escape(symbol)}\s*\(\s*void\s*\)\s*(?:\{{|$)",
+            re.M,
+        )
+        definitions = 0
+        originals = 0
+        for chunk in source_chunks:
+            contents = chunk.read_text(encoding="utf-8")
+            definitions += len(definition.findall(contents))
+            originals += len(original_definition.findall(contents))
+        if not prototype.search(header) or definitions != 1 or originals:
+            raise GenerationError(
+                f"manual wrapper {symbol} must have exactly one generated "
+                f"fallback definition {generated_symbol} (found {definitions}; "
+                f"original generated bodies {originals})"
+            )
 
     unresolved_count = int(summary.get("unresolved_stubs", 0))
     stub_path = generated / "recomp_stubs_unresolved.c"
@@ -290,30 +392,53 @@ def _valid_generation_manifest(directory: Path) -> bool:
     if not base_valid:
         return False
 
-    # Reports written before the manual XMV input was tracked remain valid
-    # ownership markers so failed upgrades can safely preserve/replace them.
+    # Older managed generations remain replaceable as the audited manual
+    # wrapper set grows.
     schema_version = report.get("generation_schema_version", 1)
     if type(schema_version) is not int:
         return False
     if schema_version == 1:
         return True
-    if schema_version != 2:
+    if schema_version == 2:
+        manual_source = report.get("manual_source")
+        manual_overrides = report.get("manual_overrides")
+        expected_override = [{
+            "address": f"0x{MANUAL_OVERRIDE_ADDRESS:08X}",
+            "symbol": f"sub_{MANUAL_OVERRIDE_ADDRESS:08X}",
+            "source": MANUAL_SOURCE_RELATIVE.as_posix(),
+            "kind": "generated_fallback_wrapper",
+        }]
+        return bool(
+            isinstance(manual_source, dict)
+            and manual_source.get("path") == MANUAL_SOURCE_RELATIVE.as_posix()
+            and isinstance(manual_source.get("sha256"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", manual_source["sha256"])
+            and manual_overrides == expected_override
+        )
+    if schema_version != 3:
         return False
 
-    manual_source = report.get("manual_source")
+    manual_sources = report.get("manual_sources")
     manual_overrides = report.get("manual_overrides")
-    expected_override = [{
-        "address": f"0x{MANUAL_OVERRIDE_ADDRESS:08X}",
-        "symbol": f"sub_{MANUAL_OVERRIDE_ADDRESS:08X}",
-        "source": MANUAL_SOURCE_RELATIVE.as_posix(),
+    expected_paths = [relative.as_posix()
+                      for _, relative, _ in MANUAL_SOURCE_SPECS]
+    expected_overrides = [{
+        "address": f"0x{address:08X}",
+        "symbol": f"sub_{address:08X}",
+        "source": relative.as_posix(),
         "kind": "generated_fallback_wrapper",
-    }]
+    } for _, relative, address in MANUAL_SOURCE_SPECS]
     return bool(
-        isinstance(manual_source, dict)
-        and manual_source.get("path") == MANUAL_SOURCE_RELATIVE.as_posix()
-        and isinstance(manual_source.get("sha256"), str)
-        and re.fullmatch(r"[0-9a-f]{64}", manual_source["sha256"])
-        and manual_overrides == expected_override
+        isinstance(manual_sources, list)
+        and [item.get("path") for item in manual_sources
+             if isinstance(item, dict)] == expected_paths
+        and len(manual_sources) == len(expected_paths)
+        and all(
+            isinstance(item.get("sha256"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", item["sha256"])
+            for item in manual_sources
+        )
+        and manual_overrides == expected_overrides
     )
 
 
@@ -373,7 +498,7 @@ def generate(xbe: Path, toolkit: Path, seed_file: Path, output: Path) -> Path:
         not isinstance(item, dict) or "start" not in item for item in seeds
     ):
         raise GenerationError("seed file must be an array of objects with a 'start' field")
-    manual_source, manual_overrides = audit_manual_source(toolkit)
+    manual_sources, manual_overrides = audit_manual_sources(toolkit)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     staged = Path(tempfile.mkdtemp(
@@ -390,6 +515,10 @@ def generate(xbe: Path, toolkit: Path, seed_file: Path, output: Path) -> Path:
         identified = work / "func-id"
         abi = work / "abi"
         summary_dir = work / "summary"
+        manual_scan_source = write_manual_scan_source(
+            work / "black-manual-overrides.c"
+        )
+        validate_manual_scan_source(toolkit, manual_scan_source)
 
         run_tool(toolkit, "tools.xbe_parser", xbe, "--json", analysis_path, "--quiet")
         analysis = json.loads(analysis_path.read_text(encoding="utf-8"))
@@ -413,18 +542,23 @@ def generate(xbe: Path, toolkit: Path, seed_file: Path, output: Path) -> Path:
                  "--func-id-dir", identified, "--abi-dir", abi,
                  "--gen-dir", staged, "--output-dir", summary_dir,
                  "--mmio-sections", MMIO_SECTIONS,
-                 "--exclude-manual", ROOT / "frame/xmv_convert.c")
+                 "--exclude-manual", manual_scan_source)
 
         summary_path = summary_dir / "summary.json"
         if not summary_path.is_file():
             raise GenerationError("native lifter did not produce summary.json")
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
-        entry_name, unresolved = validate_generated_output(staged, summary)
+        entry_name, unresolved = validate_generated_output(
+            staged, summary, manual_overrides=manual_overrides
+        )
         final_xbe_hash = validate_xbe(xbe)
         if final_xbe_hash != xbe_hash:
             raise GenerationError("XBE changed while generation was running")
-        if sha256_file(MANUAL_SOURCE) != manual_source["sha256"]:
-            raise GenerationError("manual source changed while generation was running")
+        for record, (source, _, _) in zip(manual_sources, MANUAL_SOURCE_SPECS):
+            if sha256_file(source) != record["sha256"]:
+                raise GenerationError(
+                    f"manual source changed while generation was running: {source}"
+                )
 
         unimplemented = summary.get("unimplemented") or {}
         no_op_instructions = [
@@ -438,7 +572,7 @@ def generate(xbe: Path, toolkit: Path, seed_file: Path, output: Path) -> Path:
             )
         ]
         report = {
-            "generation_schema_version": 2,
+            "generation_schema_version": 3,
             "status": "generated; runtime/gameplay not yet validated",
             "xbe": str(xbe),
             "xbe_sha256": xbe_hash,
@@ -448,7 +582,7 @@ def generate(xbe: Path, toolkit: Path, seed_file: Path, output: Path) -> Path:
             "runtime_revision": _toolkit_revision(toolkit),
             "seed_file": str(seed_file),
             "seed_sha256": sha256_file(seed_file),
-            "manual_source": manual_source,
+            "manual_sources": manual_sources,
             "seed_count": len(seeds),
             "executable_sections": [item["name"] for item in executable_sections],
             "mmio_sections": MMIO_SECTIONS.split(","),

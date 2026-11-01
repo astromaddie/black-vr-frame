@@ -44,6 +44,7 @@ if(BUILD_TESTING)
     )
     add_executable(black_xmv_convert_test
         native_hooks.c
+        movie_skip.c
         xmv_convert.c
         tests/test_xmv_convert.c
         "${BLACK_XMV_ORACLE}"
@@ -69,6 +70,24 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_xmv_manual_scan.py"
                 "${XBOXRECOMP_DIR}")
+
+    add_executable(black_movie_skip_test
+        native_hooks.c
+        movie_skip.c
+        tests/test_movie_skip.c
+    )
+    target_compile_definitions(black_movie_skip_test PRIVATE
+        BLACK_MOVIE_SKIP_TESTING=1)
+    target_include_directories(black_movie_skip_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${BLACK_GEN_DIR}"
+        "${XBOXRECOMP_DIR}/include"
+    )
+    add_test(NAME black_movie_skip COMMAND black_movie_skip_test)
+    add_test(NAME black_movie_skip_manual_wrapper_scan
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_movie_skip_manual_scan.py"
+                "${XBOXRECOMP_DIR}")
 endif()
 
 if(BLACK_FRAME_TESTS_ONLY)
@@ -87,6 +106,7 @@ add_executable(black_frame
     ac97.c
     main.c
     native_hooks.c
+    movie_skip.c
     xmv_convert.c
     ${BLACK_GENERATED_SOURCES}
 )

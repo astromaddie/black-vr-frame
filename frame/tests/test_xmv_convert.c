@@ -383,6 +383,13 @@ void xbox_mmio_write(uint32_t va, uint32_t value, unsigned size)
     abort();
 }
 
+/* The converter test links the shared manual lookup table but never enters
+ * the movie hook. Keep its fallback dependencies inert and explicit. */
+void *xbox_GetMemoryBase(void) { return NULL; }
+size_t xbox_GetMappedSize(void) { return 0; }
+void *xbox_GetPhysicalMemoryBase(void) { return NULL; }
+void sub_000C4570_gen(void) {}
+
 void recomp_preempt(void) { s_preempt_calls++; g_gil_contended = 0; }
 recomp_func_t recomp_lookup(uint32_t va) { (void)va; return NULL; }
 recomp_func_t recomp_lookup_kernel(uint32_t va) { (void)va; return NULL; }
