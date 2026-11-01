@@ -34,5 +34,29 @@
     "flags": 2,
     "seen": "callback-table",
     "source": "xpp-initializer-table"
+  },
+  {
+    "start": "0x0027E7DD",
+    "flags": 2,
+    "seen": "callback-table",
+    "source": "xpp-registration-table"
+  },
+  {
+    "start": "0x0027EDFC",
+    "flags": 2,
+    "seen": "unresolved",
+    "source": "xpp-registration-table"
+  },
+  {
+    "start": "0x00282EF5",
+    "flags": 2,
+    "seen": "callback-table",
+    "source": "xpp-registration-table"
+  },
+  {
+    "start": "0x0027E397",
+    "flags": 2,
+    "seen": "unresolved",
+    "source": "xpp-report-descriptor"
   }
 ]

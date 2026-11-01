@@ -11,7 +11,7 @@ an AArch64 ELF, with all dynamic dependencies resolved. AC97 reset handling,
 real DSP execution and Kelvin DMA semaphore completion advance the retail
 game into intro-video rendering on the Adreno GPU. A bounded probe reaches
 359 Vulkan flips; captures still have a centered opaque rectangle. Virtual USB
-now configures, but no button report is observed. Interactive menus, physical
+now configures and returns scripted button reports. Interactive menus, physical
 input, first-mission gameplay and audio remain unverified.
 This is a development port, not a playable release.
 
@@ -30,7 +30,7 @@ This is a development port, not a playable release.
 
 The native route uses lifter-time MMIO accessors, portable register helpers,
 and Vulkan. The Windows host instead depends on x86 fault decoding and D3D11;
-its successful gameplay does not establish native runtime compatibility.
+Windows compatibility does not establish native runtime compatibility.
 
 ## Reproduction
 
@@ -229,6 +229,61 @@ pass 1/1; the rebuilt ELF SHA-256 is
 `5af57af39dbdd149608eb7a37810c06a41fe662cdaf6e10dd4c899bc8fd8a8ae`.
 This code-corruption fix is not established as the cause of the USB startup failure, which the
 seed-only run resolves without it.
+
+The reached `0x0027EDFC` callback is an XPP function ending in `ret 4`.
+The same active registration rows also contain missing executable targets
+`0x0027E7DD` and `0x00282EF5`, both established boundaries ending in `ret 4`.
+Those two have table evidence, not observed execution in the six-seed run.
+All three now use normal seeds: nine total, 13,753 translations, zero failures,
+65 static unresolved stubs, and 110 unchanged no-op instructions. The native
+build passes `black_ac97`, preserves adjacent dispatch entries, and resolves
+all dynamic dependencies; ELF SHA-256:
+`bac7e02b7d3809a1c1b3a8cda9bafd211d4d5ebcf0d5e017017db71c4e23005c`.
+
+The nine-seed retail run reaches `0x0027EDFC`, polls pad 1, and records a
+completed 20-byte USB report `00 14 10 00 ...` containing Start. The eight-step
+script initializes, but report dispatch then repeatedly reaches unresolved
+`0x0027E397`. Its real descriptor at `0x0027CF84+0x24` is invoked by
+`0x0027E251`; the body copies/validates report state through its ECX instance
+and returns without stack arguments. This is now the tenth normal seed:
+13,754 translations, zero failures, 65 static stubs and unchanged no-op count.
+The native build passes `black_ac97`; ELF SHA-256:
+`a556f33b24400233524da5a7353f41bab6cc014d8e3a311a8e79397f8ef846d5`.
+The sibling descriptor remains unseeded outside the observed gamepad path.
+
+That nine-seed run's late Python breakpoint did not honor its condition or
+auto-delete when its `stop()` returned false. It first captured a video quad,
+then repeatedly stopped after 12 seconds. Its first report and pre-12-second
+sample remain useful, but no later timing/performance or font-strip claim is
+accepted. The corrected harness uses a standard conditional `tbreak` with a
+command list, and only arms a late strip capture if the guest remains in
+state 28. One-shot diagnostics also cover the 65 actual static-stub symbols.
+
+The corrected ten-seed probe reaches the report-copy callback and records
+its completed Start report, with no unresolved indirect call diagnostics and
+no hits on any of the 65 one-shot static-stub breakpoints in 45 seconds.
+The eight scripted steps initialize and OHCI polling continues. Both sampled
+states remain 28, which source tracing identifies as successful startup
+completion in these two machines, not a stalled modal state. The next input
+boundary is the game's consumer `0x000C5A80`, including its connected flag,
+24 current-down bytes and normalized controls. Menu action consumption is
+not yet accepted. Log SHA-256:
+`63076a3ec25813d59532efcfddd9cda81f4a8f339a2dcc082a20c6bb35f1bcff`.
+
+That run captures exactly one matching 133-vertex strip at flip 194. Its
+position, UV, color and index bytes match the early flip-0 batch: every
+position is `(193.39998,209.64999)`, making all triangles zero-area. The
+scanner/executor forwards those INLINE_ARRAY words unchanged. The title
+emits the repeated values; this does not yet identify the batch as font UI or
+explain the emitting guest state. No speculative shader fix is justified.
+
+A separate runtime-guard probe reads all five original XPP words unchanged
+and resolves exactly 115/115 declared kernel imports, with zero synthetic
+unknown stubs. Its raw-batch capture is an early 133-vertex strip at flip 0:
+all position/UV/color records are identical, so its triangles are degenerate.
+Its pixel-combiner key passes opaque diffuse color through. This proves
+neither a late-font geometry cause nor a pixel-shader defect. A later draw
+must be sampled before assigning the unreadable panel's cause.
 
 The earlier combined probe's supported `RECOMP_FRAME_TRACE=<flag-file>` captures explicit
 black-quad and gray-outline guest batches matching the rectangle. PVIDEO is
