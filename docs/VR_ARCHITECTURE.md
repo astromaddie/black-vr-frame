@@ -10,8 +10,9 @@ The native host and generated BLACK code compile and link on Steam Frame as
 an AArch64 ELF, with all dynamic dependencies resolved. AC97 reset handling,
 real DSP execution and Kelvin DMA semaphore completion advance the retail
 game into intro-video rendering on the Adreno GPU. A bounded probe reaches
-301 Vulkan flips; captures still have a centered opaque rectangle. Interactive
-menus, physical input, first-mission gameplay and audio remain unverified.
+359 Vulkan flips; captures still have a centered opaque rectangle. Virtual USB
+now configures, but no button report is observed. Interactive menus, physical
+input, first-mission gameplay and audio remain unverified.
 This is a development port, not a playable release.
 
 ## Inputs and provenance
@@ -186,10 +187,50 @@ state intact. No temporary breakpoint fires in guest USB initialization
 No ISR is connected on vectors 1/2; pad address/configuration and script epoch
 remain zero, with script count `-1` (uninitialized). Effective hardware-info
 bytes are `00 00 00 00 A1 B1 00 00`, which would allow the known initializer's
-MCP-revision branch if it were called. The next input boundary is why the
-guest initializer is not reached, rather than fabricated report delivery.
+MCP-revision branch if it were called. This baseline motivated the guest
+initializer trace below, rather than fabricated report delivery.
 
-The same run's supported `RECOMP_FRAME_TRACE=<flag-file>` captures explicit
+The caller trace finds an ordinary guest call chain, rather than a missing
+host initializer callback: `0x000E1A00` -> `0x0020D930`, state 7 ->
+`0x00204E30`, state 1 -> `0x000C2460` -> tail thunk `0x0027DD24` ->
+`0x0027D058` -> `0x0027D365`. The earlier output replaced `0x0027D058`
+with a four-byte-pop unresolved stub. Its verified XPP body ends in `ret 8`.
+The initializer table also names the absent callback `0x0027DC96`, whose
+verified body ends in `ret 4`. Both now use explicit generation seeds:
+13,750/13,750 translated, zero failures, 65 unresolved stubs and the same 110
+no-op instructions. The native six-seed ELF passes `black_ac97` and has SHA-256
+`5354b2e2cb1e0b36bd6bc765032756c8a9bb50125645f47cc89bee3b65245dd3`.
+The generator's tail-jump pass requires pre-decoded targets; off-sweep decoding
+is a plausible reason for the missed entry, not a confirmed retail cause.
+Explicit seeds avoid changing discovery heuristics without evidence.
+
+A bounded retail probe of that six-seed ELF reaches both guest state gates,
+the complete initializer chain and callback, and OHCI becomes operational
+in 184 ms. Vector 1 connects and its ISR claims controller interrupts.
+At 12 and 32 seconds HC0 has 35 MMIO reads and 74 writes; the pad has address 1
+and configuration 1. No input report occurs and the script remains
+uninitialized. The run reaches unresolved callback `0x0027EDFC`; inspect its
+real body/registration before further generation. A control TD reports
+condition code 9, but the subsequent configuration means that diagnostic
+alone does not prove a fatal enumeration error. Guest states have moved to
+28, and the obscuring panel remains. The sampled Vulkan flip counts are
+199 and 359. Log SHA-256:
+`ac45b781efb20559c019e68021cc89054e43534db201aa5f4f52ea67c9e80c5a`.
+Both speaker states are unchanged and the owned process group is empty.
+
+Separately, the kernel bridge's 64-byte look-behind scan had treated five
+high-bit XPP instruction words as kernel ordinals, outside the declared IAT.
+Runtime `73f2c83` validates remapped ordinals against real exports before
+patching: 1-366 and the MmDbg exports 374-378. Its production-path regression
+covers valid imports, null slots, BLACK's five code words and remapping in
+both directions. The local focused test passes with a test-only macOS
+CPU-affinity shim. Native Release `kernel_bridge` and host `black_ac97` each
+pass 1/1; the rebuilt ELF SHA-256 is
+`5af57af39dbdd149608eb7a37810c06a41fe662cdaf6e10dd4c899bc8fd8a8ae`.
+This code-corruption fix is not established as the cause of the USB startup failure, which the
+seed-only run resolves without it.
+
+The earlier combined probe's supported `RECOMP_FRAME_TRACE=<flag-file>` captures explicit
 black-quad and gray-outline guest batches matching the rectangle. PVIDEO is
 disabled in both sampled states. Vulkan consumes raw method-shadow blend
 state; stale legacy `s_gpu.rs.blend_*` diagnostics do not prove a Vulkan blend

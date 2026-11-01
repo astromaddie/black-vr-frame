@@ -22,5 +22,17 @@
     "flags": 2,
     "seen": "unresolved",
     "source": "icall-feedback"
+  },
+  {
+    "start": "0x0027D058",
+    "flags": 2,
+    "seen": "unresolved",
+    "source": "xpp-initializer-call"
+  },
+  {
+    "start": "0x0027DC96",
+    "flags": 2,
+    "seen": "callback-table",
+    "source": "xpp-initializer-table"
   }
 ]
