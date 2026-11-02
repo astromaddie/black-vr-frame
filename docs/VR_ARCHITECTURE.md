@@ -2,27 +2,28 @@
 
 ## Target and current state
 
-Native Linux ARM64 with Vulkan, running standalone on Steam Frame. Establish
-retail menus, input, first-mission combat, audio and saves before stereo.
-`frame/` is independent of the original Windows host. OpenXR is disabled.
-This is a development port; first-mission playability is not yet accepted.
+Native Linux ARM64 with Vulkan, running standalone on Steam Frame. The flat
+proof of concept renders the first Veblensk mission, moves the player and fires
+through normal guest input. The next milestone enables the existing runtime's
+OpenXR recorded-draw replay; stereo output has not yet been exercised in BLACK.
 
 | Area | Verified unattended | Remaining acceptance |
 | --- | --- | --- |
 | Native host | ARM64 build, resolved dependencies, retail boot, Adreno Vulkan output | Normal Steam launch and physical input |
-| Title/UI | BLACK, PRESS START and copyright visible; opaque center panel removed | Current-build main-menu/difficulty captures |
-| Game progression | Earlier build reached ready main menu, difficulty and mission cinematic | First-mission world, movement and combat |
-| Input | Real OHCI/XID enumeration, player-one slot, Start/A consumption | Steam-launched physical controller |
-| Movies | Natural completion, verified NEON conversion | In-game cutscenes and audio fidelity |
+| Title/UI | Title, main menu and mission-start screens render; Start/A progresses | Physical navigation across menus |
+| Game progression | First Veblensk interior, weapon, lighting and HUD render | Sustained mission progression and enemy combat |
+| Input | Real OHCI/XID player one; movement changes position; trigger fires 15 shots | Steam-launched physical controller |
+| Movies | Natural completion, verified NEON conversion, opt-in supplied movie skip | In-game cutscenes and audio fidelity |
 | Storage | Isolated probe profiles and persistent-data entrypoint | Save/reload and reset survival |
-| VR | Draw inventory below; no stereo code enabled | Stereo foundation, controls, worn acceptance |
+| VR | Existing Frame runtime includes stereo replay and OpenXR pad bridge | BLACK stereo images, scene classification and controls |
 
-The last completed mission probe used runtime `b32373a` with ten seeds.
-Normal Start/A reaches the main menu at 182.83 seconds, Difficulty at 186.99
-and the mission cinematic at 189.21. Level loading then reaches missing
-callback `0x001D6EF0`; the world/player never activates by the 420-second cap.
-That callback is restored in the current eleven-seed build below; its mission
-run is beginning. Gameplay remains unverified.
+The accepted flat run uses the fourteen-seed artifact below. Normal Start/A
+reaches the main menu at 16.6 seconds and mission-start selection at 22.9.
+At 35.35 seconds the world is visible; three ready samples establish core state
+`0x1C` and the world camera at 37.41. Left-stick input moves the player about
+7.6 game units; right-trigger input raises the shot counter from 0 to 15.
+No guest state is forced. The bounded run ends deliberately after the input
+sequence at 68.48 seconds; its cleanup signal is not a game crash.
 
 ## Inputs and source identity
 
@@ -33,10 +34,13 @@ run is beginning. Gameplay remains unverified.
   `2041e5a97f1300dca128d51fc06e1ae32cea9f21`.
 - Original Windows runtime remains in `third_party/xboxrecomp`.
 - Native runtime: `third_party/frame-runtime`,
-  `b32373ab1abe31829fe8a4264ab0805673eec682`.
+  `faeb3833cd6c851ac7593a88bc321dadb0aa8107`.
+  The accepted flat artifact uses its parent `27f7a649242c044807a719248facfddaff1e2b0c`;
+  the new source adds default-off unresolved-stub diagnostics and optional
+  shared-loader selection for Clang builds.
   `FRAME_PROVENANCE.md` records the imported native runtime and licenses.
-- Eleven evidence-backed seeds: `scripts/icall_seed_functions.json`, SHA-256
-  `33502a21b3a52c27f73957374fffcf119767952983d3f19ed26a4e8046a8ac83`.
+- Fourteen evidence-backed seeds: `scripts/icall_seed_functions.json`, SHA-256
+  `974f23339f70991174d75e5fa53026ee830ff73f715b3bdafba236813a463a9d`.
 - Manual XMV source SHA-256:
   `4c0b9c76516eeada8f208789eac792744a1edfcf080a2fb8a1dd72922a362b76`.
 
@@ -52,24 +56,25 @@ Vulkan is enabled; OpenXR is off. Generated C uses `-O1`, signed char, wrapping
 integer behavior, no strict aliasing and no FP contraction.
 
 - ELF SHA-256:
-  `b2b307f577c79209922fbad56cf3c028f0bb3be2bf28af9ef9efbf87416456ac`.
-- Build ID: `eacb4d6cae44980f734c0059b1fe2b038270fa14`.
+  `05ef74c8e72afe322b7422f3439bd3b18080498552f2e030706071a60f61fbd0`.
+- Build ID: `2802d2fddb504303791d2ebf0bddafd930c1fa7b`.
 - AArch64 ELF64; `ldd -r` resolves all dependencies.
-- Generation schema 2: 13,755/13,755 translated, zero failures, 65 static
-  unresolved stubs, 110 reported no-op instructions, 16 generated C files.
-- Frame compiled rotation regressions pass 2/2; native CTests pass 3/3:
-  `black_ac97`, `black_xmv_convert`, `black_xmv_manual_wrapper_scan`.
+- Generation schema 3: 13,757 translated, zero failures, 62 static unresolved
+  stubs, 110 reported no-op instructions, 16 generated C files.
+- Native CTests pass 5/5: AC97, XMV conversion and manual scanning, movie skip
+  and its manual scanning. The later stub-logger production test also passes.
+- Loader callback `0x001D6EF0` and internal aliases `0x00070014`, `0x00070020`,
+  `0x0006FFA0` have actual translated bodies instead of empty stubs.
 
-These counts establish generation/build checks. Reached unsupported
-instructions or unresolved targets still need actual retail-path diagnosis.
-The new callback has a real dispatched body with both caller-clean returns.
-Compact generation/build proof is in ignored `reports/mission-loader-1d6ef0/`;
-prior runtime integration evidence is in `reports/x87-stack-rotation/`.
+Compact generation/build/run proof is in ignored `reports/mission-loader-14/`.
+`first-world.png` and `post-fire.png` show actual rendered game output.
+Generation counts alone do not establish execution of every translated path.
 
 ## Reproduction
 
 Run the full build on Linux ARM64 with Vulkan, SDL2, OpenSSL, epoxy, glslang
-and SPIRV-Tools development libraries. Put the supported extracted disc in
+and SPIRV-Tools development libraries; OpenXR development files are required
+when building stereo. Put the supported extracted disc in
 `game/`, preserving its layout. Invoke the generator from a task-specific
 Python environment with Capstone; the validated Frame venv uses Python
 3.12.3 and Capstone distribution 5.0.9. Its module/API identifies itself as
@@ -79,7 +84,7 @@ Python environment with Capstone; the validated Frame venv uses Python
 python frame/generate.py
 CC=clang cmake -S frame -B build-frame -GNinja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DBLACK_GEN_DIR="$PWD/build-frame/gen"
+  -DBLACK_GEN_DIR="$PWD/build-frame/gen" -DNV2A_VK_XR=OFF
 cmake --build build-frame --parallel 2
 ctest --test-dir build-frame --output-on-failure
 ./build-frame/black_frame --game-dir "$PWD/game"
@@ -91,6 +96,22 @@ mtimes when publishing. Failed generation preserves usable output. Frame's activ
 mirror uses `~/black-frame-work/runtime` and `~/black-frame-work/black`, with
 existing build cache `black/build`, generated output `black/gen` and venv
 `~/black-frame-work/toolkit-venv`; preserve those CMake source paths.
+
+Build the stereo candidate with `-DNV2A_VK_XR=ON`; activate it at launch with
+`RECOMP_XR=1`. The runtime replays recorded draws per eye without repeating guest
+updates, uses its world-draw-count heuristic for world/cinema selection, and
+routes OpenXR actions through the existing player-one pad. BLACK-specific scene
+classification still needs actual image checks. On a system whose OpenXR package
+selects a GCC-LTO archive, `-DNV2A_VK_OPENXR_LOADER=/path/libopenxr_loader.so.1`
+selects a compatible shared loader while retaining the package headers. The
+current Frame build reuses the existing native FlatOut2VR loader in a BLACK-only
+dependency directory; no system libraries are replaced.
+
+`frame/LAUNCH-STEAM-FRAME.sh` installs beside `black_frame` and `lib/` in the
+native Steam title. Data defaults to `$XDG_DATA_HOME/black-vr-frame/game`, saves
+to its `saves/` folder, and logs to `$XDG_STATE_HOME/black-vr-frame`. One-shot
+`vr-diag` values select bounded development captures; normal launches do not
+force rendering, inject input or skip movies. `RECOMP_XR=0` selects flat output.
 
 The host verifies title/entry/hash before guest entry. Saves default to
 `$XDG_DATA_HOME/black-vr-frame` or `~/.local/share/black-vr-frame`;
@@ -122,7 +143,7 @@ process group, with a recorded TERM/KILL exit distinct from a game crash.
   helper `0x000C3200` uses FPTAN/FFREE/FINCSTP/FSTP; the old lift stored 1.0
   instead of tan(0.375) ≈ 0.393626571. Compiled camera/wrap tests pass, and
   native regeneration adds five rotations across four chunks. Live world
-  camera acceptance remains pending.
+  camera is exercised by the first-mission run.
 
 The original Windows toolkit independently contains equivalent LAHF and TOP
 rotation handling. Claude's bounded audits found no concrete correctness
@@ -160,24 +181,25 @@ retains that capture. This is headless image evidence, not worn output.
 
 ## Mission probe and device discipline
 
-The pre-LAHF artifact reached ready `blacktitlemenu2` by 185 seconds, then
-Difficulty at 200 and FMVPlayer at 205, opening `03_N.xmv` (142.245 seconds).
-Its 270-second bound ended during the cinematic. Earlier natural completion
-covered `C_N_US.xmv` (133.184 seconds) and `02_N.xmv` (33.28 seconds). Movement
-bytes during FMVPlayer do not establish gameplay.
+The accepted run sets `RECOMP_BLACK_SKIP_MOVIES=1` explicitly in the child
+process environment. This reuses the supplied BLACK movie pump override and
+preserves its generated fallback when skipping is off. It removes long opening
+cinematics from development iterations without bypassing normal menu input or
+forcing mission state. The native physical-memory getter is reused for safe
+movie-object validation.
 
-Two later operational probes omitted the runtime's separate contiguous RAM
-window and sent no menu input. They provide no new game-progression evidence.
-The corrected owned-child `/proc` sampler reads live `g_contig_memory`, checks
-its offset and 64 MiB backing, refreshes host mappings, records raw identities
-and follows the shot counter through exactly two dereferences of `0x2D12CC`.
-It fails within 20 seconds without readable menu/pad data and caps normal
-button retries. The latest run passes that gate and completes the mission
-cinematic, then opens `Level_00/LevelDat.bin` and encounters `0x001D6EF0`.
-Exact bytes and registration establish a normal caller-clean callback; its
-next-build seed is validated. World/move/fire remain pending. Evidence is in
-ignored `reports/mission-loader-1d6ef0/`, `reports/x87-mission-smoke/` and
-`reports/x87-stack-rotation/mission-result.json` plus `mission-game.log.gz`.
+The owned-child `/proc` sampler refreshes primary and contiguous RAM mappings,
+checks ranges, and follows the shot counter through two dereferences of
+`0x2D12CC`. Normal left-stick input at 45.70 seconds changes position from
+`[-4.2275,-0.3333,52.6023]` to `[-10.4349,-0.3438,56.9378]`.
+Right trigger at 58.09–60.15 seconds raises shots from 0 to 15, stable at the
+post-fire idle sample. The image remains the first-person indoor scene.
+Enemy combat, audio fidelity and persistence are not established by this run.
+
+An initial invocation omitted the skip environment and reacted to a stale
+standby event; it provides no mission evidence. The corrected task-local runner
+sets the environment explicitly and compares activity against its preflight
+baseline. Retained evidence distinguishes runner termination from game faults.
 
 Use canonical Frame booking and fresh standby/scene evidence before launch;
 release promptly. Probes use headless Vulkan, XR off, isolated saves,
@@ -196,7 +218,7 @@ this file tracks the current handoff.
 
 ## Stereo gate and draw inventory
 
-Start stereo after the useful flat baseline. Planned frame protocol: one
+The flat baseline is established. Reuse the runtime frame protocol: one
 simulation update, independent runtime eye views/projections, preserved guest
 state and culling. Simulation tick/interpolation still need measurement.
 

@@ -11,6 +11,8 @@ set(BLACK_GEN_DIR "${CMAKE_BINARY_DIR}/gen" CACHE PATH
     "Directory produced by frame/generate.py")
 option(BLACK_FRAME_TESTS_ONLY
     "Build BLACK host unit tests without configuring the Vulkan runtime" OFF)
+option(RECOMP_TRACE_UNRESOLVED_STUBS
+    "Log unresolved guest call targets and state" OFF)
 
 if(NOT EXISTS "${BLACK_GEN_DIR}/recomp_funcs.h"
    OR NOT EXISTS "${BLACK_GEN_DIR}/recomp_dispatch.c")
@@ -88,16 +90,21 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_movie_skip_manual_scan.py"
                 "${XBOXRECOMP_DIR}")
+    add_test(NAME black_unresolved_stub_trace
+        COMMAND "${CMAKE_COMMAND}" -E env
+                "BLACK_FRAME_RUNTIME_DIR=${XBOXRECOMP_DIR}"
+                "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_unresolved_stub_trace.py")
 endif()
 
 if(BLACK_FRAME_TESTS_ONLY)
     return()
 endif()
 
-# This host starts flat on Steam Frame. XR stays disabled until the flat game
-# reaches the title's actual menu/gameplay path.
+# The same host supports flat Vulkan and the runtime's recorded-draw stereo
+# replay. XR is activated at launch with RECOMP_XR=1.
 set(XBOXRECOMP_VULKAN ON CACHE BOOL "Use the native Vulkan renderer" FORCE)
-set(NV2A_VK_XR OFF CACHE BOOL "Keep the first host flat" FORCE)
+option(NV2A_VK_XR "Build the Frame OpenXR stereo renderer" ON)
 add_subdirectory("${XBOXRECOMP_DIR}" "${CMAKE_BINARY_DIR}/frame-runtime")
 
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
@@ -115,6 +122,9 @@ target_include_directories(black_frame PRIVATE
     "${BLACK_GEN_DIR}"
     "${XBOXRECOMP_DIR}/include"
 )
+if(RECOMP_TRACE_UNRESOLVED_STUBS)
+    target_compile_definitions(black_frame PRIVATE RECOMP_TRACE_UNRESOLVED_STUBS)
+endif()
 
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     # The lifted code models x86 signed char, wrapping integer arithmetic and
