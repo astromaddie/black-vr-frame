@@ -21,6 +21,15 @@ static _Thread_local uint32_t hand_player, hand_scene, hand_owner, hand_weapon, 
 static _Thread_local int hand_drawing, hand_calibrated;
 static _Thread_local float hand_pivot[3], hand_shot_world[16], hand_shot_camera[16];
 static _Thread_local uint64_t hand_generation, hand_shot_generation;
+/* Opt-in live-path evidence, aggregated across 120 title render iterations.
+ * Counts include failed guards: a valid pose alone is not proof of a weapon
+ * transform. Never change game state or call XR from these diagnostics. */
+static _Thread_local struct {
+    unsigned frames, pose, calibrated, owners, scopes, uploads, applied;
+    unsigned camera, identity, matrix, shots, resets;
+    float low[3], high[3], qlow[4], qhigh[4];
+    unsigned samples, lines;
+} hand_diag;
 
 static int hand_enabled(void)
 {
@@ -46,6 +55,40 @@ static int hand_span(uint32_t address, uint32_t bytes)
         (address >= 0x80000000u && end <= UINT64_C(0x84000000) && xbox_GetPhysicalMemoryBase());
 }
 
+static void hand_trace_frame(void)
+{
+    if (!hand_trace() || hand_diag.lines>=240) return;
+    ++hand_diag.frames;
+    hand_diag.pose += hand_frame_valid != 0;
+    hand_diag.calibrated += hand_calibrated != 0;
+    if (hand_frame_valid) {
+        for (int i=0;i<3;++i) {
+            float x=hand_frame.aim_pos[i];
+            if (!hand_diag.samples || x<hand_diag.low[i]) hand_diag.low[i]=x;
+            if (!hand_diag.samples || x>hand_diag.high[i]) hand_diag.high[i]=x;
+        }
+        for (int i=0;i<4;++i) {
+            float x=hand_frame.aim_quat[i];
+            if (!hand_diag.samples || x<hand_diag.qlow[i]) hand_diag.qlow[i]=x;
+            if (!hand_diag.samples || x>hand_diag.qhigh[i]) hand_diag.qhigh[i]=x;
+        }
+        ++hand_diag.samples;
+    }
+    if (hand_diag.frames<120) return;
+    uint32_t active=hand_span(hand_player,0x2A0) ? MEM32(hand_player+0x29C):0;
+    uint32_t desc=hand_span(active,0xF8) ? MEM32(active+0xF4):0;
+    fprintf(stderr,"[BLACK hand-live] frames=%u pose=%u calibrated=%u owner=%u scope=%u uploads=%u applied=%u reject-camera=%u reject-identity=%u reject-matrix=%u resets=%u shots=%u player=%08x weapon=%08x/%08x descriptor=%08x/%08x epoch=%" PRIu64 " synthetic=%d aim=(%.5g,%.5g,%.5g) q=(%.5g,%.5g,%.5g,%.5g) pos-range=(%.5g,%.5g,%.5g) q-range=(%.5g,%.5g,%.5g,%.5g)\n",
+        hand_diag.frames,hand_diag.pose,hand_diag.calibrated,hand_diag.owners,hand_diag.scopes,hand_diag.uploads,hand_diag.applied,
+        hand_diag.camera,hand_diag.identity,hand_diag.matrix,hand_diag.resets,hand_diag.shots,
+        hand_player,active,hand_weapon,desc,hand_descriptor,hand_frame.sequence,hand_frame.synthetic,
+        (double)hand_frame.aim_pos[0],(double)hand_frame.aim_pos[1],(double)hand_frame.aim_pos[2],
+        (double)hand_frame.aim_quat[0],(double)hand_frame.aim_quat[1],(double)hand_frame.aim_quat[2],(double)hand_frame.aim_quat[3],
+        (double)(hand_diag.high[0]-hand_diag.low[0]),(double)(hand_diag.high[1]-hand_diag.low[1]),(double)(hand_diag.high[2]-hand_diag.low[2]),
+        (double)(hand_diag.qhigh[0]-hand_diag.qlow[0]),(double)(hand_diag.qhigh[1]-hand_diag.qlow[1]),(double)(hand_diag.qhigh[2]-hand_diag.qlow[2]),(double)(hand_diag.qhigh[3]-hand_diag.qlow[3]));
+    unsigned lines=hand_diag.lines+1;
+    memset(&hand_diag,0,sizeof hand_diag);hand_diag.lines=lines;
+}
+
 void black_hand_frame_begin(uint32_t main)
 {
     hand_frame_valid = 0;
@@ -63,7 +106,10 @@ void black_hand_frame_begin(uint32_t main)
         hand_scene = scene;
         uint32_t weapon = MEM32(hand_player+0x29C);
         if (hand_calibrated && (weapon != hand_weapon || !hand_span(weapon,0xF8) ||
-            MEM32(weapon+0xF4) != hand_descriptor)) hand_calibrated = 0;
+            MEM32(weapon+0xF4) != hand_descriptor)) {
+            hand_calibrated = 0;
+            if (hand_trace()) ++hand_diag.resets;
+        }
         hand_frame_valid = nv2a_vk_hand_epoch_begin(&hand_frame);
     } else {
         hand_player = hand_scene = 0;
@@ -71,6 +117,7 @@ void black_hand_frame_begin(uint32_t main)
         /* Release the preceding producer reference on world/menu transition. */
         nv2a_vk_hand_epoch_begin(NULL);
     }
+    hand_trace_frame();
     fesetenv(&saved);
 }
 
@@ -176,11 +223,22 @@ void black_hand_ray(uint32_t descriptor, uint32_t stack)
         fprintf(stderr,"[BLACK hand] muzzle calibration acquired from local shot; pivot=(%.5g,%.5g,%.5g) units, epoch=%" PRIu64 " synthetic=%d\n",
                 (double)pivot[0],(double)pivot[1],(double)pivot[2],hand_frame.sequence,hand_frame.synthetic);
     hand_calibrated=1;
+    if (hand_trace()) ++hand_diag.shots;
     static unsigned traced;
-    if (hand_trace() && traced++<48)
+    if (hand_trace() && traced++<48) {
         fprintf(stderr,"[BLACK hand-shot] epoch=%" PRIu64 " generation=%" PRIu64 " synthetic=%d origin=(%.5g,%.5g,%.5g) dir=(%.5g,%.5g,%.5g)\n",
             hand_frame.sequence,hand_generation,hand_frame.synthetic,(double)MEMF(stack+0x30),(double)MEMF(stack+0x34),(double)MEMF(stack+0x38),
             (double)MEMF(stack+0x40),(double)MEMF(stack+0x44),(double)MEMF(stack+0x48));
+        if (traced<=8) {
+            fprintf(stderr,"[BLACK hand-shot-context] epoch=%" PRIu64 " aim=(%.7g,%.7g,%.7g) q=(%.7g,%.7g,%.7g,%.7g) units=%.7g input-origin=(%.7g,%.7g,%.7g) input-dir=(%.7g,%.7g,%.7g) view=(",
+                hand_frame.sequence,(double)hand_frame.aim_pos[0],(double)hand_frame.aim_pos[1],(double)hand_frame.aim_pos[2],
+                (double)hand_frame.aim_quat[0],(double)hand_frame.aim_quat[1],(double)hand_frame.aim_quat[2],(double)hand_frame.aim_quat[3],
+                (double)hand_frame.units_per_metre,(double)muzzle[0],(double)muzzle[1],(double)muzzle[2],
+                (double)direction[0],(double)direction[1],(double)direction[2]);
+            for (int i=0;i<16;++i) fprintf(stderr,"%s%.7g",i ? ",":"",(double)view[i]);
+            fputs(")\n",stderr);
+        }
+    }
 done:
     fesetenv(&saved);
 }
@@ -191,6 +249,7 @@ static int hand_render_delta(float world[16], const float view[16])
     if (!hand_span(hand_player,0x2A0) || MEM32(hand_player+0x29C)!=hand_weapon ||
         !hand_span(hand_weapon,0xF8) || MEM32(hand_weapon+0xF4)!=hand_descriptor) {
         hand_calibrated=0;
+        if (hand_trace()) ++hand_diag.identity;
         return 0;
     }
     if (hand_shot_generation == hand_generation) {
@@ -208,11 +267,15 @@ static int hand_render_delta(float world[16], const float view[16])
                                  hand_frame.aim_pos,hand_frame.units_per_metre);
 }
 
-void black_hand_owner(uint32_t actor) { hand_owner=actor; }
+void black_hand_owner(uint32_t actor) {
+    hand_owner=actor;
+    if (hand_trace() && actor && actor==hand_player) ++hand_diag.owners;
+}
 uint32_t black_hand_draw_begin(uint32_t material)
 {
     uint32_t previous=(uint32_t)hand_drawing;
     hand_drawing=hand_owner && hand_owner==hand_player && material==hand_owner+0x2C8;
+    if (hand_trace() && hand_drawing) ++hand_diag.scopes;
     return previous;
 }
 void black_hand_draw_end(uint32_t previous) { hand_drawing=(int)previous; }
@@ -222,18 +285,24 @@ void black_hand_draw_end(uint32_t previous) { hand_drawing=(int)previous; }
  * and modify only the temporary upload. Never retain a corrected game matrix. */
 void black_hand_constants(uint32_t object, uint32_t upload)
 {
-    if (!hand_drawing || !hand_frame_valid || !hand_calibrated || !hand_renderer() ||
+    if (hand_trace() && hand_drawing) ++hand_diag.uploads;
+    if (!hand_drawing || !hand_frame_valid || !hand_calibrated ||
         !hand_span(object,0x170) || !hand_span(upload,64)) return;
+    if (!hand_renderer()) { if (hand_trace()) ++hand_diag.camera;return; }
     fenv_t saved;
     fegetenv(&saved); fesetenv(FE_DFL_ENV);
     float view[16], vp[16], inverse[16], mvp[16], model[16], world[16], result[16];
     hand_read(view,object+0x70,16); hand_read(vp,object+0xF0,16);
-    if (!hand_render_delta(world,view) || !black_aim_inverse(inverse,vp)) goto done;
+    if (!hand_render_delta(world,view) || !black_aim_inverse(inverse,vp)) {
+        if (hand_trace()) ++hand_diag.matrix;
+        goto done;
+    }
     for (int r=0;r<4;++r) for (int c=0;c<4;++c) mvp[4*r+c]=MEMF(upload+4*(4*c+r));
     black_aim_mul(model,mvp,inverse);
     black_aim_mul(result,model,world); black_aim_mul(result,result,vp);
     for (int i=0;i<16;++i) if (!isfinite(result[i])) goto done;
     for (int r=0;r<4;++r) for (int c=0;c<4;++c) MEMF(upload+4*(4*c+r))=result[4*r+c];
+    if (hand_trace()) ++hand_diag.applied;
 done:
     fesetenv(&saved);
 }

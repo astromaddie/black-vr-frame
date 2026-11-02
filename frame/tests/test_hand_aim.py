@@ -160,6 +160,34 @@ int main(int argc,char **argv) {
     black_hand_muzzle(0x170000,0x16B49E);
     assert(fegetround()==FE_UPWARD && fetestexcept(FE_ALL_EXCEPT)==flags);
     assert(!memcmp(&registers,_rr,sizeof registers));fesetenv(FE_DFL_ENV);
+    /* Simulated samples with the non-synthetic flag must move the lifted
+     * upload without another shot. Exercise translation and two rotation
+     * axes, not just the synthetic fixture's constant yaw. */
+    for(int n=0;n<120;++n) {
+        float angle=.001f*n;
+        pose.aim_pos[0]=.2f+angle;pose.aim_pos[1]=-.1f+angle*.5f;
+        pose.aim_pos[2]=-.45f-angle*.25f;
+        pose.aim_quat[0]=sinf(angle)*cosf(angle);
+        pose.aim_quat[1]=sinf(angle)*cosf(angle);
+        pose.aim_quat[2]=-sinf(angle)*sinf(angle);
+        pose.aim_quat[3]=cosf(angle)*cosf(angle);
+        ++pose.sequence;assert(!pose.synthetic);black_hand_frame_begin(main);
+        scope=black_hand_draw_begin(player+0x2C8);
+        g_eax=object;g_esp=0x700000;sub_0016F610();black_hand_draw_end(scope);
+        assert(black_aim_muzzle_delta(world,view,muzzle,pose.aim_quat,pose.aim_pos,1));
+        black_aim_mul(expected,model,world);black_aim_mul(expected,expected,vp);
+        for(int r=0;r<4;++r)for(int c=0;c<4;++c)closef(uploaded[4*c+r],on?expected[4*r+c]:mvp[4*r+c]);
+    }
+    /* Draw guards are distinct from the shot-phase camera contract. A HUD
+     * camera or an unrelated material must not move any temporary upload. */
+    MEM32(renderer+0xD590)=0;
+    scope=black_hand_draw_begin(player+0x2C8);
+    g_eax=object;g_esp=0x700000;sub_0016F610();black_hand_draw_end(scope);
+    for(int r=0;r<4;++r)for(int c=0;c<4;++c)closef(uploaded[4*c+r],mvp[4*r+c]);
+    MEM32(renderer+0xD590)=renderer+0xD450;
+    scope=black_hand_draw_begin(player+0x2C8+4);
+    g_eax=object;g_esp=0x700000;sub_0016F610();black_hand_draw_end(scope);
+    for(int r=0;r<4;++r)for(int c=0;c<4;++c)closef(uploaded[4*c+r],mvp[4*r+c]);
     /* Invalid tracking and NPC fire preserve both original ray and draw. */
     tracking=0;black_hand_frame_begin(main);
     writef(stack+0x30,muzzle,3);writef(stack+0x100,muzzle,3);writef(stack+0x40,direction,3);
@@ -188,4 +216,13 @@ with tempfile.TemporaryDirectory(prefix='black-hand-test-') as temporary:
     c.write_text(prefix+original_upload+upload_body+suffix)
     subprocess.run([os.environ.get('CC','cc'),'-std=gnu11','-w','-I'+str(frame),'-I'+str(generated),
         '-I'+str(runtime/'include'),'-I'+str(runtime/'src/nv2a_vk'),str(c),str(frame/'hand_aim.c'),'-lm','-o',str(exe)],check=True)
-    for mode in ('0','1'):subprocess.run([str(exe),mode],check=True)
+    for mode in ('0','1'):
+        result=subprocess.run([str(exe),mode],check=True,capture_output=True,text=True,
+                              env={**os.environ,'RECOMP_BLACK_AIM_TRACE':'1'})
+        print(result.stdout,end='')
+        lines=[line for line in result.stderr.splitlines() if '[BLACK hand-live]' in line]
+        if mode=='1':
+            assert len(lines)==1 and 'pose=120' in lines[0] and 'synthetic=0' in lines[0],result.stderr
+            assert 'applied=119' in lines[0] and 'resets=0' in lines[0],result.stderr
+        else:
+            assert not lines,result.stderr

@@ -85,7 +85,12 @@ possible CPU/submission gaps and must not be called GPU utilization.
 
 The 6DOF prototype is enabled by the normal Steam launcher; bare-binary use
 opts in with `RECOMP_BLACK_HAND_AIM=1`, and an explicit `0` keeps the original
-behavior. The native build passes all 20 checks and two synthetic pose runs
+behavior. Independent controller aiming and weapon/reticle alignment have an
+unresolved failure in the current profile. The fixed HUD dot is not a hand-aim
+indicator. Walking uses the left stick; controller aiming is intended to use
+the right hand after the first shot calibrates the muzzle.
+
+The native build passes all 20 checks and two synthetic pose runs
 verify real player-ray and visible weapon changes. It reuses the supplied
 recompilation's actual local-player `1DBD50` firing path,
 after original spread, and retains the original collision/projectile branches.
@@ -115,12 +120,25 @@ and direction by 30.0 degrees; all four full-resolution eye images show the
 matching weapon pose, with HUD/alpha separation retained. These results do
 not establish physical controller tracking or synthetic-run performance.
 
-Installed candidate ELF SHA-256 is
+`RECOMP_BLACK_AIM_TRACE=1` enables bounded diagnostic evidence without changing
+aim behavior. Every 120 title iterations it records pose variation,
+calibration identities and weapon-render acceptance/rejection counts, stopping
+after 240 summaries. The first 48 shots include transformed rays; the first
+eight also include the exact pose, original ray and shot-time camera matrix.
+This separates pose transport from actual weapon transformation and provides
+the geometry needed to investigate a directional mismatch. Normal launches
+leave the trace off.
+
+The performance and synthetic-mesh reference ELF SHA-256 is
 `cfab746bc2a1be6ca38fbe23bcc8138070d874167e487ce6f5de17fdf1c20152`;
-launcher SHA-256 is
+the installed diagnostic-only candidate is
+`dac0adabd5936899c281a5d685b934f13eea31e7cb4011607ea15886a349c900`
+(Build ID `fcf40bb52e37b4df7761316a5b324b3645517be5`). It adds the bounded
+trace described above, with all 20 native checks passing. Launcher SHA-256 is
 `8513886521b642bf176c9ba2d9403094470760b154de419dfbc1677da131a802`.
-The previous wearer-accepted `cd3f9a90…` ELF remains a recovery copy.
+The `cfab746b…` ELF and previous `cd3f9a90…` baseline remain recovery copies.
 Compact evidence is in
+`reports/black-hand-live-fix/`, `reports/black-hand-aim-worn/`,
 `reports/black-aim-probe/`, `reports/black-eye1024/` and `reports/perf-6dof/`.
 
 | Area | Verified unattended | Remaining acceptance |
@@ -674,8 +692,9 @@ release promptly. Probes use headless Vulkan, flat or forced-render XR,
 isolated saves,
 `RECOMP_AUDIO=0` and `SDL_AUDIODRIVER=dummy`, keeping DSP/APU execution active.
 Never mute for tests. Record and verify the exact speaker and EQ identities,
-volumes and mute states on every exit. The latest verified baseline is 48%
-for the default speaker sink and 90% for `frame-speaker-eq-sink`, both unmuted.
+volumes and mute states on every exit. Preserve the current user settings,
+including changes made between sessions, rather than restoring a historical
+volume baseline.
 An earlier false audio comparator included a transient wpctl client PID;
 raw results and independent unchanged-output checks are retained.
 
