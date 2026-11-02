@@ -77,6 +77,8 @@ if(BUILD_TESTING)
             "${BLACK_GEN_DIR}" "${XBOXRECOMP_DIR}")
     add_test(NAME black_launcher
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_launcher.py")
+    add_test(NAME black_hand_runtime
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_hand_runtime.py" "${XBOXRECOMP_DIR}")
     set(BLACK_XMV_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/xmv_generated_oracle.c")
     add_custom_command(
         OUTPUT "${BLACK_XMV_ORACLE}"

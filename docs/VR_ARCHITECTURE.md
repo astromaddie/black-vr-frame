@@ -85,37 +85,52 @@ possible CPU/submission gaps and must not be called GPU utilization.
 
 The 6DOF prototype is enabled by the normal Steam launcher; bare-binary use
 opts in with `RECOMP_BLACK_HAND_AIM=1`, and an explicit `0` keeps the original
-behavior. Independent controller aiming and weapon/reticle alignment have an
-unresolved failure in the current profile. The fixed HUD dot is not a hand-aim
-indicator. Walking uses the left stick; controller aiming is intended to use
-the right hand after the first shot calibrates the muzzle.
+behavior. Walking uses the left stick; the right controller drives the gun's
+translation and rotation. Health and ammo stay on the two-metre HUD. While
+hand aiming is active, its original fixed centre dot is replaced by a stereo
+direction marker on the gun's continuous aim ray. The marker uses a nominal
+20-metre depth; it does not predict a collision or remove original bullet spread.
 
-The native build passes all 20 checks and two synthetic pose runs
-verify real player-ray and visible weapon changes. It reuses the supplied
+The current native build passes all 21 checks. Earlier synthetic pose runs
+verify real player-ray and visible weapon changes. The implementation reuses the supplied
 recompilation's actual local-player `1DBD50` firing path,
 after original spread, and retains the original collision/projectile branches.
 One rigid world transform moves the real muzzle/ray and temporary weapon/flash
 matrices together. Persistent game matrices and enemy rays stay unchanged.
 
-The first real local shot supplies the muzzle calibration and is transformed
-immediately. Before that trigger, the weapon renders in its original position.
-Calibration resets on player, scene or weapon/descriptor changes. Rendering
-without a simulation step still follows a newly latched hand pose. Immutable
-eye/gaze/hand snapshots are associated with the four existing flip-packet
-parameter writes and selected by the actual pushbuffer scanner; no commands,
-fences or guest updates are inserted. Tracking failure preserves the original
-behavior. Shot-time camera reconstruction uses the current unparented
+Pre-trigger placement reads the actual `16B1E0` player flash producer's bone-1
+affine translation before its flash-specific spin/scale. It validates the local
+weapon, descriptor, model and bone data without another guest call. If that
+producer is unavailable, the first actual local shot remains a calibration
+fallback. Calibration resets on player, scene or weapon/descriptor changes.
+Rendering without a simulation step follows the newly latched hand pose.
+
+Immutable eye/gaze/hand/ray snapshots are associated with the four existing
+flip-packet parameter writes and selected by the actual pushbuffer scanner.
+A changed ray after publication reserves a fresh snapshot before modifying
+the next shot or temporary upload. Repeated equal rays reuse their payload;
+resource exhaustion prevents the next correction. Invalid-tracking packet
+overwrites clear stale physical-alias tags. No guest commands, fences or
+updates are inserted. The separate grip pose is optional; aim still requires
+fresh, focused, valid and tracked position/orientation.
+
+The marker uses the same snapshot's eye pose and asymmetric FOV. Tiny bounded
+colour clears draw its dark rim and white centre in each final eye image. The
+HUD classifier omits only the observed eight-vertex centre-dot draw; health,
+ammo, tutorials and full-screen fades retain their existing route. Tracking
+failure restores ordinary aim and the original dot together.
+
+Shot-time camera reconstruction uses the current unparented
 RwFrame modelling matrix: the draw-only camera state is reset between passes,
 and the retained LTM can still be dirty. Parented cameras fall back without
 adding a guest update or collision query. The test-only synthetic-pose option
 is explicitly labelled and excluded from tracked-controller and performance
 acceptance.
 
-Prototype limits: only the proven firing arm is transformed, the central HUD
-dot remains fixed, the muzzle is placed at the controller aim origin rather
-than a discovered skeleton grip, and camera-to-hand wall occlusion is not yet
-clamped. A fresh worn check is required before claiming physical aiming
-acceptance. The synthetic comparison moved the real ray origin by 0.135 metres
+Prototype limits: only the proven firing arm is transformed, the muzzle is
+placed at the controller aim origin rather than a discovered skeleton grip,
+and camera-to-hand wall occlusion is not yet clamped. The earlier synthetic
+comparison moved the real ray origin by 0.135 metres
 and direction by 30.0 degrees; all four full-resolution eye images show the
 matching weapon pose, with HUD/alpha separation retained. These results do
 not establish physical controller tracking or synthetic-run performance.
@@ -125,16 +140,19 @@ aim behavior. Every 120 title iterations it records pose variation,
 calibration identities and weapon-render acceptance/rejection counts, stopping
 after 240 summaries. The first 48 shots include transformed rays; the first
 eight also include the exact pose, original ray and shot-time camera matrix.
+XR-side records identify the current interaction profile, aim/grip action
+activity and location flags, including the exact rejection reason.
 This separates pose transport from actual weapon transformation and provides
 the geometry needed to investigate a directional mismatch. Normal launches
 leave the trace off.
 
 The performance and synthetic-mesh reference ELF SHA-256 is
-`cfab746bc2a1be6ca38fbe23bcc8138070d874167e487ce6f5de17fdf1c20152`;
-the installed diagnostic-only candidate is
-`dac0adabd5936899c281a5d685b934f13eea31e7cb4011607ea15886a349c900`
-(Build ID `fcf40bb52e37b4df7761316a5b324b3645517be5`). It adds the bounded
-trace described above, with all 20 native checks passing. Launcher SHA-256 is
+`cfab746bc2a1be6ca38fbe23bcc8138070d874167e487ce6f5de17fdf1c20152`.
+The installed gun/reticle candidate is
+`568e0e3679bd9d742ad4716ed8d323cd0aa75f5f4d63908fe9e3de806019c86e`
+(Build ID `1f875898403bffcb973bdbeb55438cbe4e281910`). Full-resolution
+gun/reticle image checks are tracked in `reports/black-gun-reticle/`.
+Launcher SHA-256 is
 `8513886521b642bf176c9ba2d9403094470760b154de419dfbc1677da131a802`.
 The `cfab746b…` ELF and previous `cd3f9a90…` baseline remain recovery copies.
 Compact evidence is in
@@ -714,7 +732,7 @@ Simulation tick/interpolation and wider rendering behavior still need coverage.
 | --- | --- |
 | World camera and culling | Validate runtime eye views at 0/90/180° yaw and wider scene coverage |
 | Weapon, arms, muzzle flash | Native synthetic mesh/ray proof complete; physical grip, wall occlusion and other firing arms remain |
-| HUD, scopes, menus | Two-metre extracted HUD accepted; scopes/menus and hand-aim reticle remain |
+| HUD, scopes, menus | Two-metre health/ammo HUD and stereo direction marker implemented; scopes/menus and wider scene coverage remain |
 | Blur, reflections, screen effects | Inventory history/feedback and supply correct per-eye sources |
 | Scripted cameras and movies | Detect native state and provide comfortable cinema presentation |
 | Controls | Physical Frame map, focus/recentre and gameplay response in XR |

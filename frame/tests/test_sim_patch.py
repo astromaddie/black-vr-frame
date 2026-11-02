@@ -42,6 +42,8 @@ void *xbox_GetPhysicalMemoryBase(void) { return NULL; }
 /* Link the real title hook in OFF mode; it must not touch the XR bridge. */
 int nv2a_vk_hand_epoch_begin(Nv2aHandSample *sample) { (void)sample; abort(); }
 void nv2a_vk_hand_epoch_tag(uint32_t address) { (void)address; abort(); }
+void nv2a_vk_hand_epoch_tag_ray(uint32_t address,const Nv2aHandRay *ray) { (void)address;(void)ray;abort(); }
+int nv2a_vk_hand_epoch_prepare_ray(const Nv2aHandRay *ray) { (void)ray;abort(); }
 static int steps, transition;
 static unsigned updates, renders, inputs, timers;
 int black_sim_steps(uint32_t main_va) { assert(main_va == 0x100000); return steps; }

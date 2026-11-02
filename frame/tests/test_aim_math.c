@@ -85,5 +85,34 @@ int main(void)
     assert(nvk_hand_synthetic(&synthetic,testpose));assert(synthetic.synthetic);
     near(synthetic.aim_quat[1],sqrtf(.5f));near(synthetic.aim_pos[0],.2f);
     testpose[3]=181;assert(!nvk_hand_synthetic(&synthetic,testpose));
+    /* Non-neutral hand and head, asymmetric eyes: inverse-project the
+     * marker back into anchor space and verify the shared 20m centerline. */
+    float hp[6]={.2f,-.1f,-.4f,25,12,8},ep[6]={0,.04f,.02f,15,-7,0};
+    Nv2aHandSample hs,es;assert(nvk_hand_synthetic(&hs,hp));assert(nvk_hand_synthetic(&es,ep));
+    float x=hs.aim_quat[0],y=hs.aim_quat[1],z=hs.aim_quat[2],qw=hs.aim_quat[3];
+    Nv2aHandRay ray={{hp[0],hp[1],hp[2]},{-2*(x*z+y*qw),-2*(y*z-x*qw),-(1-2*(x*x+y*y))}};
+    float fovs[2][4]={{-1.65f,1.22f,1.17f,-1.73f},{-1.2f,1.67f,1.18f,-1.71f}},ndc[2][2];
+    for(int eye=0;eye<2;++eye) {
+        float eye_pos[3]={eye ? .032f:-.032f,ep[1],ep[2]};
+        assert(nvk_hand_project(ndc[eye],&ray,eye_pos,es.aim_quat,fovs[eye]));
+        float local[3]={(ndc[eye][0]*(fovs[eye][1]-fovs[eye][0])+fovs[eye][1]+fovs[eye][0])*.5f,
+            (-ndc[eye][1]*(fovs[eye][2]-fovs[eye][3])+fovs[eye][2]+fovs[eye][3])*.5f,-1};
+        x=es.aim_quat[0];y=es.aim_quat[1];z=es.aim_quat[2];qw=es.aim_quat[3];
+        float R[3][3]={{1-2*(y*y+z*z),2*(x*y-z*qw),2*(x*z+y*qw)},
+            {2*(x*y+z*qw),1-2*(x*x+z*z),2*(y*z-x*qw)},
+            {2*(x*z-y*qw),2*(y*z+x*qw),1-2*(x*x+y*y)}};
+        float reconstructed[3]={0},target[3],dot=0,norm=0;
+        for(int r=0;r<3;++r) {
+            for(int c=0;c<3;++c)reconstructed[r]+=R[r][c]*local[c];
+            target[r]=ray.origin[r]+20*ray.direction[r]-eye_pos[r];
+            dot+=target[r]*reconstructed[r];norm+=reconstructed[r]*reconstructed[r];
+        }
+        assert(dot>0);
+        for(int i=0;i<3;++i)near(reconstructed[i]*dot/norm,target[i]);
+    }
+    assert(fabsf(ndc[0][0]-ndc[1][0])>.01f);
+    float origin[3]={0},iq[4]={0,0,0,1},symmetric[4]={-1,1,1,-1},pixel[2];
+    ray=(Nv2aHandRay){{0,0,0},{0,0,1}};assert(!nvk_hand_project(pixel,&ray,origin,iq,symmetric));
+    ray.direction[0]=NAN;assert(!nvk_hand_project(pixel,&ray,origin,iq,symmetric));
     puts("aim math: actual reflected camera, translation/yaw, rigid barrel/ray and preprojection agreement, padding/invalid guards passed");
 }

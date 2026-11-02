@@ -52,6 +52,8 @@ static unsigned char *memory;
 static int tracking=1, begins, tags;
 static float uploaded[16];
 static Nv2aHandSample pose;
+static Nv2aHandRay prepared,tagged;
+static int prepare_ok=1,tag_active;
 void *xbox_GetMemoryBase(void) { return memory; }
 size_t xbox_GetMappedSize(void) { return 0x800000; }
 void *xbox_GetPhysicalMemoryBase(void) { return NULL; }
@@ -59,6 +61,13 @@ int nv2a_vk_hand_epoch_begin(Nv2aHandSample *out) {
     ++begins; if (!out || !tracking) return 0; *out=pose; return 1;
 }
 void nv2a_vk_hand_epoch_tag(uint32_t address) { assert(address==0x80000400); ++tags; }
+void nv2a_vk_hand_epoch_tag_ray(uint32_t address,const Nv2aHandRay *ray) {
+    assert(address==0x80000400);++tags;tag_active=ray!=NULL;
+    if(ray) { assert(!memcmp(ray,&prepared,sizeof *ray));tagged=*ray; }
+}
+int nv2a_vk_hand_epoch_prepare_ray(const Nv2aHandRay *ray) {
+    if(!prepare_ok)return 0;prepared=*ray;return 1;
+}
 void black_aim_probe_matrix(uint32_t object) { (void)object; }
 extern void black_hand_frame_begin(uint32_t);
 extern void black_hand_flip_tag(uint32_t);
@@ -147,6 +156,23 @@ int main(int argc,char **argv) {
     writef(0x170000,model,16);black_hand_muzzle(0x170000,0x123456);assert(!memcmp(memory+0x170000,model,64));
     black_hand_muzzle(0x170000,0x16B49E);black_aim_mul(expected,model,world);
     for(int i=0;i<16;++i)closef(MEMF(0x170000+4*i),on?expected[i]:model[i]);
+    /* Guest camera moves after this generation's shot. The actual uploaded
+     * muzzle and marker must remain at the shot's world-space origin. */
+    float later_view[16],later_camera[16],later_vp[16],later_mvp[16],compensated[16],temp[16];
+    memcpy(later_view,view,sizeof view);later_view[12]+=.08f;later_view[13]-=.04f;
+    assert(black_aim_inverse_view(later_camera,later_view));
+    black_aim_mul(later_vp,later_view,projection);black_aim_mul(later_mvp,later_camera,later_vp);
+    writef(object+0x70,later_view,16);writef(object+0xF0,later_vp,16);writef(object+0x130,later_mvp,16);
+    scope=black_hand_draw_begin(player+0x2C8);g_eax=object;g_esp=0x700000;sub_0016F610();black_hand_draw_end(scope);
+    black_aim_mul(temp,later_view,camera);black_aim_mul(compensated,temp,world);
+    black_aim_mul(expected,later_camera,compensated);black_aim_mul(expected,expected,later_vp);
+    for(int r=0;r<4;++r)for(int c=0;c<4;++c)closef(uploaded[4*c+r],on?expected[4*r+c]:later_mvp[4*r+c]);
+    black_hand_flip_tag(0x80000400);
+    if(on) {
+        float anchor[3];black_aim_point(anchor,moved,later_view,0);
+        for(int i=0;i<3;++i)closef(tagged.origin[i],anchor[i]*(i==2?-1:1));
+    }
+    writef(object+0x70,view,16);writef(object+0xF0,vp,16);writef(object+0x130,mvp,16);
     /* A zero-update render still follows the newly latched hand pose, using
      * the previous measured muzzle pivot and no extra collision execution. */
     pose.aim_pos[0]+=.1f;++pose.sequence;black_hand_frame_begin(main);
@@ -207,6 +233,28 @@ int main(int argc,char **argv) {
     /* Switching descriptor invalidates the previous muzzle calibration. */
     MEM32(state+0xF4)=desc+0x100;black_hand_frame_begin(main);
     writef(0x170000,model,16);black_hand_muzzle(0x170000,0x16B49E);assert(!memcmp(memory+0x170000,model,64));
+    /* New weapon: use the proven flash bone before any shot. Previous
+     * descriptor calibration cannot satisfy this check. */
+    uint32_t fresh=desc+0x100,bones=0x1A0000,mesh=0x1B0000,info=0x1C0000;
+    MEM32(fresh+4)=state;MEM32(player+0x328)=mesh;MEM32(mesh+0x44)=bones;
+    MEM32(mesh+0x50)=info;MEM32(info+0x4C)=1;
+    float visual[3]={muzzle[0]+.03f,muzzle[1]-.02f,muzzle[2]+.05f};
+    writef(bones+0x70,visual,3);
+    black_hand_frame_begin(main);scope=black_hand_draw_begin(player+0x2C8);
+    g_eax=object;g_esp=0x700000;sub_0016F610();black_hand_draw_end(scope);
+    assert(black_aim_muzzle_delta(world,view,visual,pose.aim_quat,pose.aim_pos,1));
+    black_aim_mul(expected,model,world);black_aim_mul(expected,expected,vp);
+    for(int r=0;r<4;++r)for(int c=0;c<4;++c)closef(uploaded[4*c+r],on?expected[4*r+c]:mvp[4*r+c]);
+    black_hand_flip_tag(0x80000400);assert(tag_active==on);
+    if(on)for(int i=0;i<3;++i)closef(tagged.origin[i],pose.aim_pos[i]);
+    /* Reserve failure before any subsequent transform: original upload,
+     * original shot, and base metadata for the next recorded frame. */
+    prepare_ok=0;pose.aim_pos[0]+=.1f;black_hand_frame_begin(main);
+    scope=black_hand_draw_begin(player+0x2C8);
+    g_eax=object;g_esp=0x700000;sub_0016F610();black_hand_draw_end(scope);
+    for(int r=0;r<4;++r)for(int c=0;c<4;++c)closef(uploaded[4*c+r],mvp[4*r+c]);
+    memcpy(before,memory,0x800000);black_hand_ray(fresh,stack);assert(!memcmp(before,memory,0x800000));
+    black_hand_flip_tag(0x80000400);assert(!tag_active);prepare_ok=1;
     black_hand_ray(0xFFFFFFF0u,stack);black_hand_constants(0,0);black_hand_muzzle(0,0x16B49E);
     free(before);free(memory);puts("production hand: bounded ray/temp writes, spread, lifted upload ABI, flash, NPC/invalid/weapon fallback passed");
 }
@@ -223,6 +271,6 @@ with tempfile.TemporaryDirectory(prefix='black-hand-test-') as temporary:
         lines=[line for line in result.stderr.splitlines() if '[BLACK hand-live]' in line]
         if mode=='1':
             assert len(lines)==1 and 'pose=120' in lines[0] and 'synthetic=0' in lines[0],result.stderr
-            assert 'applied=119' in lines[0] and 'resets=0' in lines[0],result.stderr
+            assert 'applied=120' in lines[0] and 'resets=0' in lines[0],result.stderr
         else:
             assert not lines,result.stderr
