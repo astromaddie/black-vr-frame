@@ -4,18 +4,18 @@
 
 Native Linux ARM64 with Vulkan, running standalone on Steam Frame. The flat
 proof of concept renders the first Veblensk mission, moves the player and fires
-through normal guest input. The next milestone enables the existing runtime's
-OpenXR recorded-draw replay; stereo output has not yet been exercised in BLACK.
+through normal guest input. OpenXR recorded-draw replay now produces distinct
+1728x1728 world eyes through the native Steam title `BlackFrame`.
 
 | Area | Verified unattended | Remaining acceptance |
 | --- | --- | --- |
-| Native host | ARM64 build, resolved dependencies, retail boot, Adreno Vulkan output | Normal Steam launch and physical input |
+| Native host | ARM64 build, resolved dependencies, native Steam launch, Adreno Vulkan output | Physical input |
 | Title/UI | Title, main menu and mission-start screens render; Start/A progresses | Physical navigation across menus |
 | Game progression | First Veblensk interior, weapon, lighting and HUD render | Sustained mission progression and enemy combat |
 | Input | Real OHCI/XID player one; movement changes position; trigger fires 15 shots | Steam-launched physical controller |
 | Movies | Natural completion, verified NEON conversion, opt-in supplied movie skip | In-game cutscenes and audio fidelity |
 | Storage | Isolated probe profiles and persistent-data entrypoint | Save/reload and reset survival |
-| VR | Existing Frame runtime includes stereo replay and OpenXR pad bridge | BLACK stereo images, scene classification and controls |
+| VR | Distinct full-resolution world eyes, weapon/HUD and attached OpenXR pad bridge | Physical controls, scene transitions, comfort and sustained performance |
 
 The accepted flat run uses the fourteen-seed artifact below. Normal Start/A
 reaches the main menu at 16.6 seconds and mission-start selection at 22.9.
@@ -34,10 +34,10 @@ sequence at 68.48 seconds; its cleanup signal is not a game crash.
   `2041e5a97f1300dca128d51fc06e1ae32cea9f21`.
 - Original Windows runtime remains in `third_party/xboxrecomp`.
 - Native runtime: `third_party/frame-runtime`,
-  `faeb3833cd6c851ac7593a88bc321dadb0aa8107`.
+  `3ba7206c02ec07cf750e29b38eeabb42da8c1137`.
   The accepted flat artifact uses its parent `27f7a649242c044807a719248facfddaff1e2b0c`;
-  the new source adds default-off unresolved-stub diagnostics and optional
-  shared-loader selection for Clang builds.
+  the current source adds default-off unresolved-stub diagnostics, shared-loader
+  selection for Clang builds and semaphore-wait resource preservation.
   `FRAME_PROVENANCE.md` records the imported native runtime and licenses.
 - Fourteen evidence-backed seeds: `scripts/icall_seed_functions.json`, SHA-256
   `974f23339f70991174d75e5fa53026ee830ff73f715b3bdafba236813a463a9d`.
@@ -49,7 +49,7 @@ Git. The native route uses lifter-time MMIO accessors, portable registers and
 Vulkan. Windows fault decoding/D3D11 compatibility does not establish native
 runtime correctness; original PC hooks are assessed individually.
 
-## Current native artifact
+## Accepted flat artifact
 
 Built on Frame with Clang 19.1.7, CMake 3.29.2 and Ninja, two compiler jobs.
 Vulkan is enabled; OpenXR is off. Generated C uses `-O1`, signed char, wrapping
@@ -69,6 +69,46 @@ integer behavior, no strict aliasing and no FP contraction.
 Compact generation/build/run proof is in ignored `reports/mission-loader-14/`.
 `first-world.png` and `post-fire.png` show actual rendered game output.
 Generation counts alone do not establish execution of every translated path.
+
+## Current stereo artifact
+
+- ELF SHA-256: `736450220352ab95ccffc55b2540931446b17c212085903f74046e356e5a8996`.
+- Build ID: `86fedfeb34f6bde4fc0cb2fc19c859eeb6d3353d`.
+- Runtime `3ba7206`; generated game bodies remain from `27f7a64` with the same
+  fourteen seeds. The subsequent generator change only adds optional stub tracing.
+- Installed at `~/devkit-game/BlackFrame/black_frame` with its launcher and the
+  isolated shared loader. Steam shortcut AppID `3867396738`, game ID
+  `16610342510400634880`, compatibility tool `SteamLinuxRuntime_4-arm64`.
+- A bounded 75-second Steam run produces distinct 1728x1728 world eyes and the
+  same-slot 853x480 center image. Coordinator inspected all three full-resolution
+  images. Steady windows report 300 stereo frames and zero spoiled frames.
+- Actual pose/FOV metadata accompanies the eye dumps. Their horizontal image
+  offsets include the runtime's asymmetric FOV; raw pixel alignment is not a
+  binocular alignment test. Physical use remains a separate acceptance step.
+
+A capture-free 100-second Steam run at 120 Hz establishes the initial idle-room
+baseline. Six five-second windows after 70 seconds show **53.3–54.1 new stereo
+pictures/s, mean 53.72**, at 1728x1728 per eye. The XR loop reports 120 Hz and
+zero missed submissions; its repeated pictures are separate from new game
+frames. Five nearby GPU windows average 10.38 ms game + 4.08 ms left eye +
+4.13 ms right eye. This is an unattended first-room baseline, not combat or
+wearer acceptance. The earlier capture run used 72 Hz and incurred readback
+stalls, so its numbers are not an equivalent performance comparison.
+`reports/xr-refresh-120/summary.md` and the primary log retain the measurements.
+The per-app key `steam.app.3867396738.preferredRefreshRate` is set to 120 and
+read back live and from saved settings, without restarting SteamVR.
+
+The original failure discarded every world replay because each guest GPU
+semaphore wait reset the upload ring 3–4 times per frame. The fix preserves
+ring bytes and deferred resources until frame retirement while retaining
+submission, fence waits, new command buffers and cache invalidation. Ring-full
+and readback resets still invalidate replay. This replaces repeated
+`0 stereo / 300 spoilt` windows with real world eye output; it does not suppress
+failure detection. Compact evidence is in `reports/xr-spoil-trace-retry/`,
+particularly `captures/xr-007-L.png`, `xr-007-R.png`, `xr-007-M.png` and the
+primary run log. Six host checks passed in the XR build; the later renderer-only
+change was validated by incremental native build, resolved dependencies and
+actual eye output.
 
 ## Reproduction
 
@@ -101,7 +141,9 @@ Build the stereo candidate with `-DNV2A_VK_XR=ON`; activate it at launch with
 `RECOMP_XR=1`. The runtime replays recorded draws per eye without repeating guest
 updates, uses its world-draw-count heuristic for world/cinema selection, and
 routes OpenXR actions through the existing player-one pad. BLACK-specific scene
-classification still needs actual image checks. On a system whose OpenXR package
+classification uses the generic heuristic; the loading card can enter stereo
+before the world, and wider scene-transition coverage remains open. On a system
+whose OpenXR package
 selects a GCC-LTO archive, `-DNV2A_VK_OPENXR_LOADER=/path/libopenxr_loader.so.1`
 selects a compatible shared loader while retaining the package headers. The
 current Frame build reuses the existing native FlatOut2VR loader in a BLACK-only
@@ -202,7 +244,8 @@ sets the environment explicitly and compares activity against its preflight
 baseline. Retained evidence distinguishes runner termination from game faults.
 
 Use canonical Frame booking and fresh standby/scene evidence before launch;
-release promptly. Probes use headless Vulkan, XR off, isolated saves,
+release promptly. Probes use headless Vulkan, flat or forced-render XR,
+isolated saves,
 `RECOMP_AUDIO=0` and `SDL_AUDIODRIVER=dummy`, keeping DSP/APU execution active.
 Never mute for tests. Record and verify the exact speaker and EQ identities,
 volumes and mute states on every exit. The latest verified baseline is 61%
@@ -218,18 +261,18 @@ this file tracks the current handoff.
 
 ## Stereo gate and draw inventory
 
-The flat baseline is established. Reuse the runtime frame protocol: one
-simulation update, independent runtime eye views/projections, preserved guest
-state and culling. Simulation tick/interpolation still need measurement.
+Flat control response and native Steam stereo output are established. The
+runtime records draws once and replays per eye without repeating guest updates.
+Simulation tick/interpolation and wider rendering behavior still need coverage.
 
 | Draw or interaction | Native VR work still required |
 | --- | --- |
-| World camera and culling | Head/eye poses, asymmetric projection; inspect 0/90/180° yaw |
+| World camera and culling | Validate runtime eye views at 0/90/180° yaw and wider scene coverage |
 | Weapon, arms, muzzle flash | Preserve pass ownership; separate head view and actual aim/shot direction |
 | HUD, scopes, menus | Inventory native passes; explicit depth and compositor placement |
 | Blur, reflections, screen effects | Inventory history/feedback and supply correct per-eye sources |
 | Scripted cameras and movies | Detect native state and provide comfortable cinema presentation |
-| Controls | Normal Steam/pad baseline, then Frame OpenXR actions/poses |
+| Controls | Physical Frame map, focus/recentre and gameplay response in XR |
 
 Unattended eye images and game-state parity precede performance claims.
 Physical controls, audio fidelity, save restoration and worn acceptance remain
