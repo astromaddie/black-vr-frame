@@ -60,18 +60,105 @@ black_world_tick: ;
 def patch_directory(directory: Path) -> list[str]:
     changed = []
     found = 0
+    timing_found = set()
+    pending = []
     for path in directory.glob("recomp_*.c"):
         source = path.read_text()
-        if "void sub_0020F6A0(void)\n{" not in source:
-            continue
-        found += 1
-        patched = patch_world_clock(source)
+        patched = source
+        if "void sub_0020F6A0(void)\n{" in source:
+            found += 1
+            patched = patch_world_clock(patched)
+        for name in TIMING_FUNCTIONS + BLUR_FUNCTIONS:
+            if f"void sub_{name}(void)\n{{" in source:
+                if name in timing_found:
+                    raise ValueError(f"duplicate timing function {name}")
+                timing_found.add(name)
+                patcher = patch_timing_function if name in TIMING_FUNCTIONS else patch_blur_function
+                patched = patcher(patched, name)
         if patched != source:
-            path.write_text(patched)
-            changed.append(path.name)
+            pending.append((path, patched))
     if found != 1:
         raise ValueError(f"expected one BLACK main loop, found {found}")
+    if timing_found != set(TIMING_FUNCTIONS + BLUR_FUNCTIONS):
+        raise ValueError(f"missing BLACK postprocess functions: {set(TIMING_FUNCTIONS + BLUR_FUNCTIONS) - timing_found}")
+    # Validate every correction before changing any cached private chunk.
+    for path, patched in pending:
+        path.write_text(patched)
+        changed.append(path.name)
     return changed
+
+
+TIMING_FUNCTIONS = ("00178350", "0016EA90", "001BD3F0", "00077910", "000DF4B0")
+BLUR_FUNCTIONS = ("00168A30", "001772E0")
+
+
+def patch_timing_function(source: str, name: str) -> str:
+    start = source.index(f"void sub_{name}(void)\n{{")
+    end = source.index("\n/**", start)
+    body = source[start:end]
+    marker = f"/* BLACK_60HZ_{name} */"
+    if marker in body:
+        return source
+
+    def once(old: str, new: str) -> None:
+        nonlocal body
+        if body.count(old) != 1:
+            raise ValueError(f"BLACK {name} timing anchor changed: {old!r}")
+        body = body.replace(old, new, 1)
+
+    declarations = ""
+    if name == "00178350":
+        declarations = "extern void black_timing_init(void);\n    black_timing_init();"
+    elif name == "0016EA90":
+        declarations = "extern float black_osc_factor(void);"
+        once("MEMF(0x295CA8)", "black_osc_factor()")
+    elif name == "001BD3F0":
+        declarations = "extern float black_ctl_k(float);"
+        for reg in ("xmm0", "xmm1"):
+            old = f"{reg}.f[0] = {reg}.f[0] * MEMF(esi + 0xCC);"
+            once(old, old.replace("MEMF(esi + 0xCC)", "black_ctl_k(MEMF(esi + 0xCC))"))
+    elif name == "00077910":
+        declarations = "extern float black_physics_drag(float);"
+        for reg, offset in (("xmm1", "0x24"), ("xmm0", "0x20")):
+            old = f"{reg}.f[0] = {reg}.f[0] - MEMF(eax + {offset});"
+            once(old, old.replace(f"MEMF(eax + {offset})", f"black_physics_drag(MEMF(eax + {offset}))"))
+    elif name == "000DF4B0":
+        declarations = ("extern void black_physics_world(uint32_t);\n"
+                        "    uint32_t _black_manager = MEM32(esp + 4);")
+        once("    esp += 8;", "    black_physics_world(_black_manager);\n    esp += 8;")
+    else:
+        raise ValueError(f"unknown BLACK timing function: {name}")
+    label = f"loc_{name}: ;\n"
+    once(label, label + f"    {marker}\n    {declarations}\n")
+    return source[:start] + body + source[end:]
+
+
+def patch_blur_function(source: str, name: str) -> str:
+    start = source.index(f"void sub_{name}(void)\n{{")
+    end = source.index("\n/**", start)
+    body = source[start:end]
+    marker = f"/* BLACK_NATIVE_BLUR_{name} */"
+    if marker in body:
+        return source
+    label = f"loc_{name}: ;\n"
+    if body.count(label) != 1:
+        raise ValueError(f"BLACK blur entry changed: {name}")
+    if name == "00168A30":
+        declarations = ("extern void black_motion_blur_finish(uint32_t);\n"
+                        "    uint32_t _black_effect = esi;\n")
+        if body.count("    esp += 4;") != 2:
+            raise ValueError("BLACK motion producer return contract changed")
+        body = body.replace("    esp += 4;", "    black_motion_blur_finish(_black_effect);\n    esp += 4;")
+    elif name == "001772E0":
+        declarations = "extern uint32_t black_action_blur_mode(uint32_t);\n"
+        old = "    eax = MEM32(eax + 0x34);"
+        if body.count(old) != 1:
+            raise ValueError("BLACK action blur mode read changed")
+        body = body.replace(old, "    eax = black_action_blur_mode(MEM32(eax + 0x34));", 1)
+    else:
+        raise ValueError(f"unknown BLACK blur function: {name}")
+    body = body.replace(label, label + f"    {marker}\n    " + declarations, 1)
+    return source[:start] + body + source[end:]
 
 
 if __name__ == "__main__":

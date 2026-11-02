@@ -31,6 +31,9 @@ RECOMP_TLS RecompRegs _rr[1];
 ptrdiff_t g_xbox_mem_offset;
 void sub_002401D2(void) { }
 void sub_000C4570(void) { }
+void *xbox_GetMemoryBase(void) { return NULL; }
+size_t xbox_GetMappedSize(void) { return 0; }
+void *xbox_GetPhysicalMemoryBase(void) { return NULL; }
 
 int main(void)
 {
@@ -96,7 +99,7 @@ class UnresolvedStubTraceTest(unittest.TestCase):
                 if trace_enabled:
                     command.append("-DRECOMP_TRACE_UNRESOLVED_STUBS")
                 command += [str(harness), str(_NATIVE_HOOKS), str(stub),
-                            "-o", str(exe)]
+                            "-o", str(exe), "-lm"]
                 built = subprocess.run(command, capture_output=True, text=True)
                 self.assertEqual(built.returncode, 0, built.stderr[-4000:])
                 ran = subprocess.run([str(exe)], capture_output=True, text=True)

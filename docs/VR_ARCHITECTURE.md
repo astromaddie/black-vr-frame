@@ -7,13 +7,18 @@ proof of concept renders the first Veblensk mission, moves the player and fires
 through normal guest input. OpenXR recorded-draw replay now produces distinct
 1728x1728 world eyes through the native Steam title `BlackFrame`.
 
-The current build separates the retail 30 Hz world update from rendering.
+The timing-corrected baseline separates the retail 30 Hz world update from rendering.
 The wearer confirmed natural character/animation speed, but reported judder
 while looking and turning. The 240-second worn check at 1728x1728 per eye,
 multiview and gaze foveation delivered 55.5–119.2 new stereo pictures/s
 (mean 84.0 over 38 full windows). Sustained 90 FPS is not established.
 The performance comparisons later in this document predate the timing fix;
 they measure their stated builds, whose simulation speed followed render rate.
+
+The latest installed build uses 60 Hz world/camera updates at real-time speed,
+disables original camera/action blur, and extracts the HUD onto a separate
+two-metre panel. Actual eye/HUD/alpha captures verify the separation; the
+new build's worn comfort and tutorial-popup check remain pending.
 
 | Area | Verified unattended | Remaining acceptance |
 | --- | --- | --- |
@@ -42,12 +47,12 @@ sequence at 68.48 seconds; its cleanup signal is not a game crash.
   `2041e5a97f1300dca128d51fc06e1ae32cea9f21`.
 - Original Windows runtime remains in `third_party/xboxrecomp`.
 - Native runtime: `third_party/frame-runtime`,
-  `d7a50b895a5a72ec3a6a93414cea66b4cde5c4e6`.
+  `7be440f567f716e2c75b130e27e1428b603b1fa3`.
   The accepted flat artifact uses the earlier `27f7a649242c044807a719248facfddaff1e2b0c`;
   the current source adds default-off unresolved-stub diagnostics, shared-loader
   selection for Clang builds, semaphore-wait resource preservation,
   optional fixed/gaze-driven foveation, paired multiview replay and an absolute
-  eye-resolution override.
+  eye-resolution override and BLACK HUD shader recognition.
   `FRAME_PROVENANCE.md` records the imported native runtime and licenses.
 - Fourteen evidence-backed seeds: `scripts/icall_seed_functions.json`, SHA-256
   `974f23339f70991174d75e5fa53026ee830ff73f715b3bdafba236813a463a9d`.
@@ -310,7 +315,7 @@ An explicit `RECOMP_BLACK_REALTIME=0` retains the original loop for diagnosis.
 `RECOMP_BLACK_SIMLOG=1` enables read-only five-second guest timer samples under
 the guest lock; it is off in normal launches.
 
-Current installed ELF SHA-256:
+Worn timing-corrected baseline ELF SHA-256:
 `12523abcecdfdb8cdf796107867fd3908ca74ba3354b83985fd6d5ab32f655e8`,
 Build ID `0847276985aa94697da7f0c9176216f4f25c0a64`.
 The native suite passes 8/8, including production lifted-loop tests for zero,
@@ -337,6 +342,83 @@ high render FPS alone does not establish smooth motion or headset comfort.
 Compact evidence is in `reports/black-simlog-probe/` and
 `reports/black-eye-profile/`. Sustained performance, combat, save/reload and
 wider scene transitions remain open.
+
+The post-fix CPU profile at 1728x1728 sampled the first-room view at
+57.6–57.9 stereo pictures/s. Timestamp spans were 10.42–10.60 ms for the base
+game, 5.43–5.63 ms for paired eyes and 1.27–1.40 ms for composition. The main
+thread ran for 3.207 seconds and waited on the runqueue for 0.306 seconds
+during twelve seconds of sampling. These mixed CPU/submission/GPU intervals
+do not isolate pure GPU busy time. A separate Turnip JSON-trace attempt
+crashed in the graphics driver before gameplay. The CPU-only run completed
+its samples, then ended when another session launched 4 Queens over BLACK;
+the user relayed that session's admission of bypassing a refused booking.
+That later interruption is not a BLACK game crash. Compact evidence and
+raw-file hashes are in `reports/black-eye-profile/profile-summary.md`.
+
+## Smoother game camera and a sharp HUD
+
+The wearer localized the remaining judder to walking and stick turns.
+The guest camera update runs inside the world update; physical head pose
+is applied independently on each stereo replay. `RECOMP_BLACK_REALTIME_HZ=60`
+selects a 60 Hz world/camera cadence while retaining real-time pacing and one
+render per iteration. The Steam launcher selects this mode by default; bare
+native execution defaults to 30 Hz.
+
+This mode reuses the supplied PC recompilation's timing corrections rather
+than changing the render rate's effect on game speed: the guarded pre-init
+step change, render oscillator, both angular-control terms, both Verlet drag
+terms, and fresh-world sleep threshold/settling duration. The rate is fixed
+before world/gravity initialization. Native vblank remains at 60 Hz; the PC
+120/240 Hz movie and idle-yield changes are unnecessary. The shared spatial
+1/30 constant is untouched. Native floating-point environment and guest
+register state are preserved. Catch-up remains bounded to 100 ms (six ticks
+at 60 Hz), with the existing suspension and scene-change resets. The
+30 Hz path remains available with `RECOMP_BLACK_REALTIME_HZ=30`.
+
+The Windows renderer's added depth-of-field shader is absent on Frame.
+The native blur controls instead reuse the existing recompilation's hooks
+for the original game's camera-motion and reload/aim blur. The camera-history
+producer still runs; only its final blur strength is cleared. The action
+compositor's sole mode read selects its existing no-draw branch, without
+mutating the persistent mode. HUD/UI composition uses that shared compositor;
+the exact tutorial-popup blur still requires a visual check. Dialogs, text,
+glow, colour grading and FXAA are retained.
+
+The Steam launcher defaults `RECOMP_BLACK_MOTION_BLUR=0` and
+`RECOMP_BLACK_ACTION_BLUR=0`; setting either to `1` restores that original
+effect. Direct native XR launches also default these original effects off.
+The launcher sets `RECOMP_XR_HUD_DISTANCE=2.0`: the separate alpha HUD quad
+is two metres along the current head direction from the eye midpoint in
+OpenXR local space. Its existing 44-degree angular width is retained, so
+the distance change preserves its apparent size. Explicit environment
+overrides remain available.
+
+HUD distance alone initially had no effect: BLACK's HUD stayed embedded in
+both world eyes because its vertex shader was not recognized by the shared
+extractor. The native runtime now recognizes the position operation
+`oPos.xyz = v0.xyz + c[k].xyz; oPos.w = c[k].w`, computes the pixel bounds,
+and mirrors the existing shader's small-w clamp. BLACK supplies zero w;
+rejecting it in the bounds calculation incorrectly discarded valid HUD draws.
+Ambiguous shaders remain unclassified, and the existing post-composite and
+full-screen-fade exclusions are retained.
+
+The final bounded Frame run reported `route=panel`, seven marked HUD draws
+and one full-screen draw retained in the eyes. Coordinator inspected all
+five original captures: L/R contain the distinct world and weapon without
+health/ammo/crosshair; H contains those UI elements; A has their isolated
+alpha with the rest transparent. The active OpenXR HUD quad is 2.00 m away.
+This verifies placement and first-room output, not worn comfort or a specific
+tutorial-popup instance. Compact proof is in `reports/black-hud-fix-final/`.
+
+Installed ELF SHA-256:
+`cd3f9a90b5fd1977c835c19e18b471d55e2eccd9dc4d2e7de6f9b6b93cbb9cd0`,
+Build ID `6704b8a746e68002caf74e8ea879b5d81792eebc`.
+The parent native suite passes 16/16, covering the actual lifted blur
+no-draw branch, history/state preservation, clock/physics corrections and
+existing audio/movie integrations. Separate native HUD shader-recognition
+and production-bounds tests pass, as does the final launcher smoke test.
+The native build and `ldd -r` pass; diagnostics, captures and scripted input
+remain off on normal Steam launches. Sustained 90 FPS remains open.
 
 ## Reproduction
 
@@ -382,7 +464,7 @@ native Steam title. Data defaults to `$XDG_DATA_HOME/black-vr-frame/game`, saves
 to its `saves/` folder, and logs to `$XDG_STATE_HOME/black-vr-frame`. One-shot
 `vr-diag` values select bounded development captures; normal launches do not
 force rendering, inject input or skip movies. `RECOMP_XR=0` selects flat output.
-Normal launches enable the world clock fix, multiview and 1728x1728 eyes;
+Normal launches enable the 60 Hz world clock fix, multiview and 1728x1728 eyes;
 gaze foveation remains opt-in with `RECOMP_XR_FOVEATION=2`.
 
 The host verifies title/entry/hash before guest entry. Saves default to

@@ -84,7 +84,7 @@ static void run(int count, int change, unsigned expected) {
 int main(void) {
     void *memory = calloc(1, 0x800000); assert(memory);
     g_xbox_mem_offset = (ptrdiff_t)(uintptr_t)memory;
-    run(-1, 0, 1); run(0, 0, 0); run(1, 0, 1); run(3, 0, 3);
+    run(-1, 0, 1); run(0, 0, 0); run(1, 0, 1); run(3, 0, 3); run(6, 0, 6);
     run(3, 1, 1); run(3, 2, 1);
     free(memory);
     puts("actual lifted world loop: fallback/zero/one/catch-up/transition render and stack checks passed");

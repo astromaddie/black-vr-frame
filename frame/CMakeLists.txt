@@ -32,6 +32,13 @@ if(BUILD_TESTING)
     add_executable(black_sim_clock_test tests/test_sim_clock.c)
     target_include_directories(black_sim_clock_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME black_sim_clock COMMAND black_sim_clock_test)
+    add_executable(black_sim_timing_test native_hooks.c tests/test_sim_timing.c)
+    target_include_directories(black_sim_timing_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${BLACK_GEN_DIR}" "${XBOXRECOMP_DIR}/include")
+    target_link_libraries(black_sim_timing_test PRIVATE m)
+    foreach(mode 30 60 75 off pal)
+        add_test(NAME black_sim_timing_${mode} COMMAND black_sim_timing_test ${mode})
+    endforeach()
     add_executable(black_ac97_test ac97.c tests/test_ac97.c)
     add_test(NAME black_ac97 COMMAND black_ac97_test)
 
@@ -40,6 +47,15 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sim_patch.py"
                 "${BLACK_GEN_DIR}" "${XBOXRECOMP_DIR}")
+    add_test(NAME black_sim_timing_patch
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sim_timing_patch.py" "${BLACK_GEN_DIR}")
+    add_test(NAME black_blur
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blur.py"
+                "${BLACK_GEN_DIR}" "${XBOXRECOMP_DIR}")
+    add_test(NAME black_launcher
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_launcher.py")
     set(BLACK_XMV_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/xmv_generated_oracle.c")
     add_custom_command(
         OUTPUT "${BLACK_XMV_ORACLE}"
@@ -93,6 +109,7 @@ if(BUILD_TESTING)
         "${XBOXRECOMP_DIR}/include"
     )
     add_test(NAME black_movie_skip COMMAND black_movie_skip_test)
+    target_link_libraries(black_movie_skip_test PRIVATE m)
     add_test(NAME black_movie_skip_manual_wrapper_scan
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_movie_skip_manual_scan.py"

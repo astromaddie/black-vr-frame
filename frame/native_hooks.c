@@ -5,28 +5,151 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <fenv.h>
+#include <math.h>
+#include <string.h>
 
 #include "recomp_types.h"
 #include "sim_clock.h"
+#include "sim_timing.h"
+#include "black_blur.h"
+
+extern void *xbox_GetMemoryBase(void);
+extern size_t xbox_GetMappedSize(void);
+extern void *xbox_GetPhysicalMemoryBase(void);
+
+static int s_realtime = -1;
+static unsigned s_requested_hz = 30, s_active_hz = 30;
+
+static int black_realtime_enabled(void)
+{
+    if (s_realtime < 0) {
+        const char *value = getenv("RECOMP_BLACK_REALTIME");
+        s_realtime = value && atoi(value) != 0;
+        value = getenv("RECOMP_BLACK_REALTIME_HZ");
+        if (value && *value) {
+            if (!strcmp(value, "60")) s_requested_hz = 60;
+            else if (strcmp(value, "30"))
+                fprintf(stderr, "[SIM clock] unsupported REALTIME_HZ=%s; using 30\n", value);
+        }
+    }
+    return s_realtime;
+}
+
+unsigned black_sim_hz(void) { return s_active_hz; }
+
+/* Same pre-graphics-init boundary and NTSC guard as the supplied PC hook.
+ * No global range constant, vblank frequency or existing timer history is
+ * rewritten. Timer resets subsequently pick up the new step. */
+void black_timing_init(void)
+{
+    if (black_realtime_enabled() && s_requested_hz == 60 && s_active_hz == 30 &&
+        MEM8(0x2D198C) == 0 && MEM32(0x2F3A38) == 0x3D088889u) {
+        MEM32(0x2F3A38) = 0x3C888889u;
+        s_active_hz = 60;
+        fprintf(stderr, "[SIM timing] 60 Hz activated: step=1/60, oscillator/control/Verlet corrections; vblank unchanged\n");
+    }
+}
+
+float black_osc_factor(void)
+{
+    return s_active_hz == 60 ? 0.005f : MEMF(0x295CA8);
+}
+
+/* Compose two shorter updates to retain the retail per-30-Hz-step decay.
+ * Use native fenv isolation; there is no x86 MXCSR on ARM64. Preserve even
+ * non-finite or signed-zero input bits on the untouched path. */
+static float black_decay_fraction(float fraction)
+{
+    uint32_t bits;
+    memcpy(&bits, &fraction, sizeof bits);
+    if (s_active_hz != 60 || bits == 0 || bits >= 0x3F800000u)
+        return fraction;
+    fenv_t environment;
+    fegetenv(&environment);
+    fesetenv(FE_DFL_ENV);
+    float result = 1.0f - sqrtf(1.0f - fraction);
+    fesetenv(&environment);
+    return result;
+}
+
+float black_ctl_k(float k) { return black_decay_fraction(k); }
+float black_physics_drag(float drag) { return black_decay_fraction(drag); }
+
+static int black_timing_span(uint32_t address, uint32_t bytes)
+{
+    uint64_t end = (uint64_t)address + bytes;
+    return (address >= 0x10000u && xbox_GetMemoryBase() && end <= xbox_GetMappedSize()) ||
+        (address >= 0x80000000u && end <= UINT64_C(0x84000000) && xbox_GetPhysicalMemoryBase());
+}
+
+static int black_blur_off(const char *name, const char *label, int *cached)
+{
+    if (*cached < 0) {
+        fenv_t environment;
+        fegetenv(&environment);
+        const char *value = getenv(name);
+        const char *xr = getenv("RECOMP_XR");
+        *cached = value ? !strcmp(value, "0") : (xr && atoi(xr) != 0);
+        fprintf(stderr, "[BLACK blur] %s %s (original guest effect)\n",
+                label, *cached ? "off" : "original");
+        fesetenv(&environment);
+    }
+    return *cached;
+}
+
+/* Keep camera history, timers and every producer write. Only the strength
+ * consumed by the original camera-motion composite is suppressed. */
+void black_motion_blur_finish(uint32_t effect)
+{
+    static int off = -1;
+    if (black_blur_off("RECOMP_BLACK_MOTION_BLUR", "camera-motion", &off) &&
+        black_timing_span(effect, 0x24))
+        MEM32(effect + 0x20) = 0;
+}
+
+/* 1772E0 reads its mode exactly once before graphics work. Mask that value,
+ * taking the same branch as the PC wrapper's temporary zero while never
+ * changing the producer's persistent effect state. */
+uint32_t black_action_blur_mode(uint32_t original_mode)
+{
+    static int off = -1;
+    return black_blur_off("RECOMP_BLACK_ACTION_BLUR", "action", &off) ? 0 : original_mode;
+}
+
+/* Called after DF4B0's final title overrides, on each newly initialized
+ * world. Gravity already uses dt squared in the original mission reset. */
+void black_physics_world(uint32_t manager)
+{
+    if (s_active_hz != 60 || !black_timing_span(manager, 4)) return;
+    uint32_t handle = MEM32(manager);
+    if (!black_timing_span(handle, 0x1C)) return;
+    uint32_t world = MEM32(handle + 0x18);
+    if (!black_timing_span(world, 0x394)) return;
+    fenv_t environment;
+    fegetenv(&environment);
+    fesetenv(FE_DFL_ENV);
+    MEMF(world + 0x390) *= 0.25f;
+    MEM32(world + 0x38C) *= 2;
+    fesetenv(&environment);
+}
 
 int black_sim_steps(uint32_t main_va)
 {
-    static int enabled = -1;
+    static unsigned logged_hz;
     static BlackSimClock clock;
-    if (enabled < 0) {
-        const char *value = getenv("RECOMP_BLACK_REALTIME");
-        enabled = value && atoi(value) != 0;
-        if (enabled)
-            fprintf(stderr, "[SIM clock] fixed 30 Hz world updates; independent renders; max 3 catch-up ticks, 250 ms suspension reset\n");
-    }
-    if (!enabled)
+    if (!black_realtime_enabled())
         return -1;
+    unsigned hz = black_sim_hz();
+    if (logged_hz != hz) {
+        fprintf(stderr, "[SIM clock] fixed %u Hz world updates; independent renders; max %u catch-up ticks, 250 ms suspension reset\n", hz, hz / 10);
+        logged_hz = hz;
+    }
     /* The verified retail switch table maps state zero to the world branch.
      * All other states retain their original loading/menu lifecycle. */
     int world = MEM32(main_va + 0x21084) == 0;
-    float step = MEMF(0x2F3A38);
-    if (!(step > 0.033332f && step < 0.033334f))
-        world = 0; /* do not apply 30 Hz scheduling to another timer setup */
+    if (MEM32(0x2F3A38) != (hz == 60 ? 0x3C888889u : 0x3D088889u))
+        world = 0; /* do not schedule another timer setup at this rate */
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
         clock.initialized = 0;
@@ -34,7 +157,7 @@ int black_sim_steps(uint32_t main_va)
     }
     unsigned steps = black_sim_clock_steps(&clock,
         (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec,
-        main_va, MEM32(main_va + 0x21070), world);
+        main_va, MEM32(main_va + 0x21070), world, hz);
     return world ? (int)steps : -1;
 }
 
