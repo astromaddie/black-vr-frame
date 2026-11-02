@@ -34,10 +34,11 @@ sequence at 68.48 seconds; its cleanup signal is not a game crash.
   `2041e5a97f1300dca128d51fc06e1ae32cea9f21`.
 - Original Windows runtime remains in `third_party/xboxrecomp`.
 - Native runtime: `third_party/frame-runtime`,
-  `3ba7206c02ec07cf750e29b38eeabb42da8c1137`.
+  `e9d2a150f4f2122b598e360d22cc7b6f7bf9c0d8`.
   The accepted flat artifact uses its parent `27f7a649242c044807a719248facfddaff1e2b0c`;
   the current source adds default-off unresolved-stub diagnostics, shared-loader
-  selection for Clang builds and semaphore-wait resource preservation.
+  selection for Clang builds, semaphore-wait resource preservation and optional
+  fixed-forward foveation (disabled by default).
   `FRAME_PROVENANCE.md` records the imported native runtime and licenses.
 - Fourteen evidence-backed seeds: `scripts/icall_seed_functions.json`, SHA-256
   `974f23339f70991174d75e5fa53026ee830ff73f715b3bdafba236813a463a9d`.
@@ -70,14 +71,15 @@ Compact generation/build/run proof is in ignored `reports/mission-loader-14/`.
 `first-world.png` and `post-fire.png` show actual rendered game output.
 Generation counts alone do not establish execution of every translated path.
 
-## Current stereo artifact
+## Verified stereo baseline
 
 - ELF SHA-256: `736450220352ab95ccffc55b2540931446b17c212085903f74046e356e5a8996`.
 - Build ID: `86fedfeb34f6bde4fc0cb2fc19c859eeb6d3353d`.
 - Runtime `3ba7206`; generated game bodies remain from `27f7a64` with the same
   fourteen seeds. The subsequent generator change only adds optional stub tracing.
-- Installed at `~/devkit-game/BlackFrame/black_frame` with its launcher and the
-  isolated shared loader. Steam shortcut AppID `3867396738`, game ID
+- Native Steam title path: `~/devkit-game/BlackFrame/black_frame`, with its
+  launcher and isolated shared loader. The experimental build below supersedes
+  this baseline ELF. Steam shortcut AppID `3867396738`, game ID
   `16610342510400634880`, compatibility tool `SteamLinuxRuntime_4-arm64`.
 - A bounded 75-second Steam run produces distinct 1728x1728 world eyes and the
   same-slot 853x480 center image. Coordinator inspected all three full-resolution
@@ -109,6 +111,70 @@ particularly `captures/xr-007-L.png`, `xr-007-R.png`, `xr-007-M.png` and the
 primary run log. Six host checks passed in the XR build; the later renderer-only
 change was validated by incremental native build, resolved dependencies and
 actual eye output.
+
+## Fixed-foveation experiment
+
+`RECOMP_XR_FOVEATION=1` enables native fragment density maps on perspective
+world draws in the eye replay. Each immutable R32G32 map uses its eye's FOV
+and a fixed forward center; this is not gaze tracking. HUD, screen-space
+composition and clears retain full-rate rendering. Extension/format/init or
+optional pipeline failures fall back to full quality. Default remains OFF.
+
+Matched 112-second runs used the same 1728x1728 eyes, 120 Hz, normal AA and
+first-room route. Six steady samples preceded the late full-resolution captures:
+
+| Mode | New stereo FPS | Replay CPU | Game / left / right GPU-clock spans |
+| --- | ---: | ---: | --- |
+| OFF | 53.57 | 1.18 ms | 10.65 / 4.09 / 3.90 ms |
+| ON | 53.80 | 1.28 ms | 10.81 / 3.86 / 3.90 ms |
+
+The 0.23 FPS difference is not a demonstrated speedup. Images show actual
+peripheral coarsening with center and HUD detail retained. Keep the mode off;
+it is a rendering experiment, not a recommended performance preset. Compact
+logs, image hashes and full-resolution PNGs are in `reports/xr-foveation-ab/`.
+Multiview remains a separate optimization; foveation does not reduce the
+duplicated geometry processing, eye copies or original game rendering.
+
+A/B artifact: ELF `e1b77eb3213ee813bad3723c8c07ab268c074f5e3c1cbc80a5adc24bffc81529`,
+source `5e2c259...`. The later optional-pipeline fallback correction is in
+runtime `e9d2a15` (source SHA `a9cd2817...`). Its Mac syntax check and native
+Frame build pass; ELF `e2ddc57f27845f1b139a875795a949ccb1088d0ad6d26b1073b46ee6269ddad2`,
+Build ID `14dcd3d6a8d3dc823d4a5ef851dc18dfeaba247a`. Neither A/B run exercised
+a pipeline failure; the guard does not change the successful FDM path.
+
+Timing scope matters: q0 to q1 spans the guest's several submit/fence-wait
+cycles before eye replay and can include CPU-caused queue gaps. The reported
+`game` span is not pure GPU busy time. Eye spans include their complete replay
+and FXAA; replay CPU excludes game simulation. These counters alone do not
+establish that most frame time is active GPU work.
+
+## Rendering profile
+
+A 100-second Steam run of the corrected default-off build recorded Turnip
+GPU events and twelve seconds of user-space CPU samples. It retained the
+same first-room route, 1728x1728 eyes and 120 Hz, with no image readbacks.
+Instrumented steady windows delivered approximately 51.1–52.5 new stereo
+pictures/s, with no spoiled frames or missed XR submissions. This profiled
+run is not a clean performance comparison with the capture-free baseline.
+
+In the final twenty GPU-timestamp seconds, closed render-pass intervals
+totaled 9.471 seconds: 6.034 seconds in 1728x1728 GMEM passes, 2.529 seconds
+in 1728x1728 sysmem passes and 0.762 seconds in 853x480 sysmem passes, plus
+smaller targets. The eye-size passes include substantial geometry/binning
+work. Image-copy intervals also totaled 2.804 seconds; event categories can
+overlap and must not be added together. The union of all paired events was
+12.310 seconds. The remaining 7.690 seconds is uncovered by these events,
+not established GPU idle time or a device-wide utilization measurement.
+
+CPU profiling collected 1,822 samples with zero lost. DSP execution, draw
+culling and pushbuffer processing were prominent across threads. The main
+thread accumulated 4.10 scheduled seconds and 0.20 seconds of runqueue wait
+over the 11.8-second interval; its remaining time does not by itself identify
+what it waited for. GPU frequency was 903 MHz and temperature 81.7–82.9 C
+during sampling. These results support testing shared world-eye rendering,
+but do not establish a single CPU/GPU bottleneck or promise a speedup.
+Compact results and reproduction details are in
+`reports/xr-render-profile/profile-report.md`.
 
 ## Reproduction
 
