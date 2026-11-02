@@ -34,11 +34,11 @@ sequence at 68.48 seconds; its cleanup signal is not a game crash.
   `2041e5a97f1300dca128d51fc06e1ae32cea9f21`.
 - Original Windows runtime remains in `third_party/xboxrecomp`.
 - Native runtime: `third_party/frame-runtime`,
-  `9d1bb7035e06f8d123c689a368768d771ec6c752`.
+  `f5e14d72ad137d2b459e74942926372ea4778ec2`.
   The accepted flat artifact uses the earlier `27f7a649242c044807a719248facfddaff1e2b0c`;
   the current source adds default-off unresolved-stub diagnostics, shared-loader
-  selection for Clang builds, semaphore-wait resource preservation and optional
-  fixed-forward foveation (disabled by default) and paired multiview replay.
+  selection for Clang builds, semaphore-wait resource preservation,
+  optional fixed/gaze-driven foveation and paired multiview replay.
   `FRAME_PROVENANCE.md` records the imported native runtime and licenses.
 - Fourteen evidence-backed seeds: `scripts/icall_seed_functions.json`, SHA-256
   `974f23339f70991174d75e5fa53026ee830ff73f715b3bdafba236813a463a9d`.
@@ -190,12 +190,12 @@ the same. Guest state still advances once, independently of the eye count.
 
 The initial mode is single-sample. MSAA, unsupported features
 and optional resource/pipeline failures use the existing multipass renderer.
-Native foveation is disabled when this multiview prototype is selected.
+Native foveation can be combined with multiview using the opt-in mode below.
 `[vr-multiview] active` confirms paired replay; a supported-feature message
 alone does not. `[vr-gpu-multiview]` reports paired replay and both-eye
 composition separately rather than assigning the shared work to one eye.
 
-The current native ELF is
+The initial multiview A/B used native ELF
 `2ad2851755b94cf0ac86b23c0ce8db8847eeacf2993b9663a4d6dd2e3a3c00f6`,
 Build ID `015c26eb81e9829856a30994a0675f00fe76a919`. Native incremental
 build and resolved dependencies pass. Four production shader variants
@@ -224,6 +224,57 @@ World geometry, materials, lighting and HUD matched, with distinct eye views
 and expected animation differences. Compact logs, image hashes and PNGs are
 in `reports/xr-multiview-build/`. This establishes a working first-room
 optimization; wider gameplay and physical acceptance remain separate.
+
+## Gaze-driven foveation with multiview
+
+`RECOMP_XR_FOVEATION=2` combines paired world rendering with native
+`VK_EXT_fragment_density_map_offset` and `XR_EXT_eye_gaze_interaction`.
+Immutable two-layer R32G32 maps follow the per-eye FOV. Gaze is located at
+predicted display time and published with the same eye-view snapshot;
+8-pixel-quantized offsets move the sharp region without per-frame uploads.
+World pipelines use the maps; HUD, screen-space passes, copies and FXAA
+retain full-rate rendering. This uses application-owned maps rather than
+forcing Valve's FDM debug layer or attaching foveation only to final copies.
+
+Tracked and briefly held gaze use radii 0.25/0.65 relative to half the eye
+dimensions, with requested 1x1, 2x2 and 4x4 fragment regions. The gaze bridge
+reuses Stargate's 12 ms filter and 1.5-degree leash. Samples older than
+100 ms are rejected; a blink can hold the last direction for 330 ms, then
+the renderer selects the generous centered 0.55/0.90 profile. Missing
+features, resources or optional pipelines preserve fixed foveation or
+full-quality multiview as applicable. The normal launcher leaves foveation
+off; multiview remains on.
+
+A same-binary 112-second comparison at 1728x1728 per eye and 120 Hz measured:
+
+| Foveation mode | New stereo pictures/s | Game / paired replay / composition GPU-clock spans |
+| --- | ---: | --- |
+| OFF | 59.03 | 9.94 / 5.53 / 1.42 ms |
+| Gaze-aware | 58.97 | 9.98 / 5.36 / 1.60 ms |
+
+There is no meaningful FPS gain in this first-room pair. Both modes had
+zero spoiled frames and missed XR submissions in the scored 70–100-second
+windows. The ON runtime reported tracked gaze and changing per-eye offsets;
+this automated run included no deliberate wearer gaze pattern or synthetic
+gaze. Full-resolution eye comparisons show peripheral coarsening with
+central geometry and HUD retained. Late image capture also caused a brief
+fixed-profile transition, so those images do not establish a continuously
+tracked profile. Both runs inherited and preserved Steam's normal
+`VK_LAYER_VALVE_rpo:VK_LAYER_VALVE_fdm_injection` stack, with no forced FDM
+debug settings. Compact evidence is in `reports/xr-foveation-mv-ab/`.
+
+The A/B ELF is `46d3bd2e6cc9cd1a0101102cb354a87f9b22d9b4ebad132c50accfc242a7a067`.
+The current native ELF is
+`91d1be2c04ce314f19eef821e06df26129a8967a7e82acc398e361592dacc27f`,
+Build ID `81294328c4aef914b46a87059c638e663547b624`. Its subsequent one-condition
+correction excludes HUD depth targets during depth preallocation when HUD
+is rendered separately; the measured inline-HUD path remains the same.
+Native build and resolved dependencies pass, as do OpenXR ON/OFF syntax
+checks and production math tests for asymmetric FOV projection, offset
+direction/granularity, clamping, stale snapshots and blink hold. A subsequent
+capture-free bounded run of this current ELF reached the foveated world,
+reported changing runtime gaze offsets, and exited without a fault. Controlled
+visual acceptance that detail follows the wearer's gaze remains separate.
 
 ## Reproduction
 
