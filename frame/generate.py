@@ -15,8 +15,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
+patch_directory = runpy.run_path(str(ROOT / "frame/sim_patch.py"))["patch_directory"]
 EXPECTED_XBE_SHA256 = "df2739c372d254a90aeeccf5971d12097f22d89fbb90db021fda96dd4deb68f6"
 TITLE_ID = 0x45410083
 ENTRY_POINT = 0x00025A3F
@@ -544,6 +544,7 @@ def generate(xbe: Path, toolkit: Path, seed_file: Path, output: Path) -> Path:
                  "--mmio-sections", MMIO_SECTIONS,
                  "--exclude-manual", manual_scan_source)
 
+        patch_directory(staged)
         summary_path = summary_dir / "summary.json"
         if not summary_path.is_file():
             raise GenerationError("native lifter did not produce summary.json")

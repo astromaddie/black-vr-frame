@@ -7,6 +7,14 @@ proof of concept renders the first Veblensk mission, moves the player and fires
 through normal guest input. OpenXR recorded-draw replay now produces distinct
 1728x1728 world eyes through the native Steam title `BlackFrame`.
 
+The current build separates the retail 30 Hz world update from rendering.
+The wearer confirmed natural character/animation speed, but reported judder
+while looking and turning. The 240-second worn check at 1728x1728 per eye,
+multiview and gaze foveation delivered 55.5–119.2 new stereo pictures/s
+(mean 84.0 over 38 full windows). Sustained 90 FPS is not established.
+The performance comparisons later in this document predate the timing fix;
+they measure their stated builds, whose simulation speed followed render rate.
+
 | Area | Verified unattended | Remaining acceptance |
 | --- | --- | --- |
 | Native host | ARM64 build, resolved dependencies, native Steam launch, Adreno Vulkan output | Physical input |
@@ -34,11 +42,12 @@ sequence at 68.48 seconds; its cleanup signal is not a game crash.
   `2041e5a97f1300dca128d51fc06e1ae32cea9f21`.
 - Original Windows runtime remains in `third_party/xboxrecomp`.
 - Native runtime: `third_party/frame-runtime`,
-  `f5e14d72ad137d2b459e74942926372ea4778ec2`.
+  `d7a50b895a5a72ec3a6a93414cea66b4cde5c4e6`.
   The accepted flat artifact uses the earlier `27f7a649242c044807a719248facfddaff1e2b0c`;
   the current source adds default-off unresolved-stub diagnostics, shared-loader
   selection for Clang builds, semaphore-wait resource preservation,
-  optional fixed/gaze-driven foveation and paired multiview replay.
+  optional fixed/gaze-driven foveation, paired multiview replay and an absolute
+  eye-resolution override.
   `FRAME_PROVENANCE.md` records the imported native runtime and licenses.
 - Fourteen evidence-backed seeds: `scripts/icall_seed_functions.json`, SHA-256
   `974f23339f70991174d75e5fa53026ee830ff73f715b3bdafba236813a463a9d`.
@@ -264,7 +273,7 @@ tracked profile. Both runs inherited and preserved Steam's normal
 debug settings. Compact evidence is in `reports/xr-foveation-mv-ab/`.
 
 The A/B ELF is `46d3bd2e6cc9cd1a0101102cb354a87f9b22d9b4ebad132c50accfc242a7a067`.
-The current native ELF is
+The pre-timing-fix native ELF is
 `91d1be2c04ce314f19eef821e06df26129a8967a7e82acc398e361592dacc27f`,
 Build ID `81294328c4aef914b46a87059c638e663547b624`. Its subsequent one-condition
 correction excludes HUD depth targets during depth preallocation when HUD
@@ -275,6 +284,59 @@ direction/granularity, clamping, stale snapshots and blink hold. A subsequent
 capture-free bounded run of this current ELF reached the foveated world,
 reported changing runtime gaze offsets, and exited without a fault. Controlled
 visual acceptance that detail follows the wearer's gaze remains separate.
+
+## Correct world speed with independent rendering
+
+The original lifted world loop advanced the retail 1/30-second timers and
+simulation once per rendered frame. A read-only native SIMLOG confirmed
+1.61–1.64x world time at roughly 48–50 renders/s, matching the wearer's report
+of fast character movement and animation. QPC/RDTSC units were consistent;
+changing their frequency would not address this fixed-step update coupling.
+
+`frame/sim_patch.py` patches the verified `sub_0020F6A0` update boundary during
+generation. It keeps the original update, tick counter and both timer calls
+together at 30 Hz; rendering and the common tail still execute once per render
+iteration, including iterations with zero updates. A monotonic accumulator
+permits at most three catch-up updates, resets after a suspension over 250 ms,
+and cancels catch-up on a scene/object transition. The guest register/stack
+prologue and epilogue execute once. Other game states retain their original
+lifecycle. No retail generated body is distributed in Git.
+
+The normal Steam launcher enables this with `RECOMP_BLACK_REALTIME=1` and
+restores square 1728-pixel eyes with `RECOMP_XR_EYE_SIZE=1728`. The latter takes
+precedence over relative `RECOMP_XR_EYE_SCALE`; the runtime recommendation had
+changed to 2160, so relative scale alone did not reproduce the earlier target.
+An explicit `RECOMP_BLACK_REALTIME=0` retains the original loop for diagnosis.
+`RECOMP_BLACK_SIMLOG=1` enables read-only five-second guest timer samples under
+the guest lock; it is off in normal launches.
+
+Current installed ELF SHA-256:
+`12523abcecdfdb8cdf796107867fd3908ca74ba3354b83985fd6d5ab32f655e8`,
+Build ID `0847276985aa94697da7f0c9176216f4f25c0a64`.
+The native suite passes 8/8, including production lifted-loop tests for zero,
+one and three updates, the original fallback, scene transitions, one render
+per iteration and stack/register preservation. Scheduler tests cover fixed
+30/60/90/120 Hz and variable render cadence. Generation checks pass 15/15.
+
+A controlled first-room run at 2160x2160 measured mean 1.002x world speed at
+roughly 45–49 new stereo pictures/s. A separate 1080x1080 control reached
+roughly 76–81 pictures/s with the correct simulation speed: reducing eye
+pixels alone did not sustain 90 FPS in that view. Its base game timestamp
+span remained about 9.3–9.5 ms, while paired replay/composition fell to about
+3.4–3.5 ms. The base span includes CPU submission/fence-wait gaps and cannot
+be labelled pure GPU work.
+
+The subsequent 240-second worn run restored 1728x1728, used gaze foveation
+and normal game audio, and confirmed natural movement/animation speed.
+42 of 45 simulation ratios were 0.98–1.03x; three intervals dipped to
+0.13–0.40x, including two around inactive/resume state. Rendering varied from
+55.5 to 119.2 new stereo pictures/s (38 full windows, mean 84.0), with no
+spoiled stereo frames in those windows. The wearer reported noticeable
+judder/dropped frames. Original 30 Hz actor simulation remains uninterpolated;
+high render FPS alone does not establish smooth motion or headset comfort.
+Compact evidence is in `reports/black-simlog-probe/` and
+`reports/black-eye-profile/`. Sustained performance, combat, save/reload and
+wider scene transitions remain open.
 
 ## Reproduction
 
@@ -320,6 +382,8 @@ native Steam title. Data defaults to `$XDG_DATA_HOME/black-vr-frame/game`, saves
 to its `saves/` folder, and logs to `$XDG_STATE_HOME/black-vr-frame`. One-shot
 `vr-diag` values select bounded development captures; normal launches do not
 force rendering, inject input or skip movies. `RECOMP_XR=0` selects flat output.
+Normal launches enable the world clock fix, multiview and 1728x1728 eyes;
+gaze foveation remains opt-in with `RECOMP_XR_FOVEATION=2`.
 
 The host verifies title/entry/hash before guest entry. Saves default to
 `$XDG_DATA_HOME/black-vr-frame` or `~/.local/share/black-vr-frame`;

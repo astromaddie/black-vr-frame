@@ -29,10 +29,17 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(black_sim_clock_test tests/test_sim_clock.c)
+    target_include_directories(black_sim_clock_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME black_sim_clock COMMAND black_sim_clock_test)
     add_executable(black_ac97_test ac97.c tests/test_ac97.c)
     add_test(NAME black_ac97 COMMAND black_ac97_test)
 
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME black_sim_patch
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sim_patch.py"
+                "${BLACK_GEN_DIR}" "${XBOXRECOMP_DIR}")
     set(BLACK_XMV_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/xmv_generated_oracle.c")
     add_custom_command(
         OUTPUT "${BLACK_XMV_ORACLE}"

@@ -4,11 +4,14 @@
 #include <openssl/evp.h>
 
 #include <errno.h>
+#include <math.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <time.h>
 
 #include <xbox/xboxrecomp.h>
 #include <xbox/recomp_regs.h>
@@ -52,6 +55,105 @@ static void usage(const char *program)
             "  BLACK_GAME_DIR / --game-dir: extracted retail disc directory\n"
             "  BLACK_SAVE_DIR / --save-dir: writable console data directory\n",
             program);
+}
+
+/* Default-off counterpart of the PC SIMLOG: sample existing guest timer
+ * fields under the guest lock every five seconds, never write guest state.
+ * This worker shares the process lifetime with the existing APU/OHCI workers. */
+static int simlog_span(uint32_t va, uint32_t bytes)
+{
+    uint64_t end = (uint64_t)va + bytes;
+    return (va >= 0x10000u && end <= xbox_GetMappedSize() && xbox_GetMemoryBase())
+        || (va >= 0x80000000u && end <= 0x84000000ull && xbox_GetPhysicalMemoryBase());
+}
+
+static uint32_t simlog_u32(uint32_t va)
+{
+    uint32_t value;
+    memcpy(&value, (const void *)((uintptr_t)g_xbox_mem_offset + va), sizeof value);
+    return value;
+}
+
+static float simlog_float(uint32_t va)
+{
+    uint32_t bits = simlog_u32(va);
+    float value;
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+static void *simlog_worker(void *unused)
+{
+    uint64_t last_ns = 0;
+    uint32_t last_tick = 0, last_core = 0;
+    float last_seconds = 0;
+    (void)unused;
+    for (;;) {
+        struct timespec delay = { 5, 0 }, now;
+        uint32_t core, main, tick = 0, state = UINT32_MAX, core_state = UINT32_MAX, active = 0;
+        float seconds = 0, step = 0, dt = 0, main_seconds = 0;
+        uint32_t object = 0, vtable = 0, callback4 = 0, callback8 = 0;
+        uint64_t ns;
+        int valid = 0;
+        while (nanosleep(&delay, &delay) != 0 && errno == EINTR) { }
+        xbox_gil_enter();
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        ns = (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
+        core = simlog_u32(0x002D45D4u);
+        main = simlog_u32(0x002D45F0u);
+        if (simlog_span(core, 0x5AE4u)) {
+            tick = simlog_u32(0x002F4368u);
+            seconds = simlog_float(core + 0x20u);
+            step = simlog_float(0x002F3A38u);
+            dt = simlog_float(core + 0x1Cu);
+            active = *(const uint8_t *)((uintptr_t)g_xbox_mem_offset + core + 0x28u);
+            core_state = simlog_u32(core + 0x5AE0u);
+            if (simlog_span(main, 0x21088u)) {
+                state = simlog_u32(main + 0x21084u);
+                main_seconds = simlog_float(main + 0x20140u);
+                object = simlog_u32(main + 0x21070u);
+                if (simlog_span(object, 4u)) {
+                    vtable = simlog_u32(object);
+                    if (simlog_span(vtable, 12u)) {
+                        callback4 = simlog_u32(vtable + 4u);
+                        callback8 = simlog_u32(vtable + 8u);
+                    }
+                }
+            }
+            valid = isfinite(seconds) && isfinite(step) && isfinite(dt);
+        }
+        xbox_gil_leave();
+        if (!valid) { last_ns = 0; continue; }
+        if (last_ns && last_core == core && ns > last_ns && tick >= last_tick && seconds >= last_seconds) {
+            double wall = (double)(ns - last_ns) * 1e-9;
+            fprintf(stderr, "[SIM] tick %u (+%u in %.3f s = %.2f/s) core %.3f s (+%.3f = %.3fx real) "
+                    "global step %.6f core dt %.6f main %.3f state=%u core_state=%u active=%u "
+                    "object=%08X vtable=%08X cb4=%08X cb8=%08X\n",
+                    tick, tick - last_tick, wall, (tick - last_tick) / wall, seconds, seconds - last_seconds,
+                    (seconds - last_seconds) / wall, step, dt, main_seconds, state, core_state, active, object, vtable, callback4, callback8);
+        } else {
+            fprintf(stderr, "[SIM] baseline/reset tick=%u core=0x%08X seconds=%.3f step=%.6f dt=%.6f state=%u active=%u\n",
+                    tick, core, seconds, step, dt, state, active);
+        }
+        last_ns = ns; last_tick = tick; last_core = core; last_seconds = seconds;
+    }
+    return NULL;
+}
+
+static void start_simlog(void)
+{
+    const char *env = getenv("RECOMP_BLACK_SIMLOG");
+    const char *gil = getenv("RECOMP_GIL");
+    pthread_t thread;
+    if (!env || !*env || *env == '0') return;
+    if (gil && *gil == '0') {
+        fprintf(stderr, "[SIM] disabled: coherent read-only samples require the guest lock\n");
+        return;
+    }
+    if (pthread_create(&thread, NULL, simlog_worker, NULL) == 0) {
+        pthread_detach(thread);
+        fprintf(stderr, "[SIM] read-only guest timer sampling every 5 seconds (CLOCK_MONOTONIC)\n");
+    } else fprintf(stderr, "[SIM] diagnostic thread unavailable\n");
 }
 
 static int default_save_dir(char *out, size_t capacity)
@@ -364,6 +466,7 @@ int main(int argc, char **argv)
                 BLACK_ENTRY_POINT);
         goto done;
     }
+    start_simlog();
     fprintf(stderr, "[BOOT] entering retail guest 0x%08X\n", BLACK_ENTRY_POINT);
     xbox_gil_mark_main();
     xbox_gil_enter();

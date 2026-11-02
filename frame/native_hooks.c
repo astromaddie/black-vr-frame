@@ -1,10 +1,42 @@
 /* Required title-side integration hooks for a native BLACK generation. */
+#define _POSIX_C_SOURCE 200809L
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 #include "recomp_types.h"
+#include "sim_clock.h"
+
+int black_sim_steps(uint32_t main_va)
+{
+    static int enabled = -1;
+    static BlackSimClock clock;
+    if (enabled < 0) {
+        const char *value = getenv("RECOMP_BLACK_REALTIME");
+        enabled = value && atoi(value) != 0;
+        if (enabled)
+            fprintf(stderr, "[SIM clock] fixed 30 Hz world updates; independent renders; max 3 catch-up ticks, 250 ms suspension reset\n");
+    }
+    if (!enabled)
+        return -1;
+    /* The verified retail switch table maps state zero to the world branch.
+     * All other states retain their original loading/menu lifecycle. */
+    int world = MEM32(main_va + 0x21084) == 0;
+    float step = MEMF(0x2F3A38);
+    if (!(step > 0.033332f && step < 0.033334f))
+        world = 0; /* do not apply 30 Hz scheduling to another timer setup */
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        clock.initialized = 0;
+        return -1;
+    }
+    unsigned steps = black_sim_clock_steps(&clock,
+        (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec,
+        main_va, MEM32(main_va + 0x21070), world);
+    return world ? (int)steps : -1;
+}
 
 void sub_002401D2(void);
 void sub_000C4570(void);
