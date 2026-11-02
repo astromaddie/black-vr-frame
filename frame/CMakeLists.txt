@@ -93,6 +93,7 @@ if(BUILD_TESTING)
     add_executable(black_xmv_convert_test
         native_hooks.c
         movie_skip.c
+        tests/movie_skip_input_stub.c
         xmv_convert.c
         tests/test_xmv_convert.c
         "${BLACK_XMV_ORACLE}"
@@ -103,6 +104,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${BLACK_GEN_DIR}"
         "${XBOXRECOMP_DIR}/include"
+        "${XBOXRECOMP_DIR}/src"
     )
     target_link_libraries(black_xmv_convert_test PRIVATE m)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
@@ -122,6 +124,7 @@ if(BUILD_TESTING)
     add_executable(black_movie_skip_test
         native_hooks.c
         movie_skip.c
+        tests/movie_skip_input_stub.c
         tests/test_movie_skip.c
     )
     target_compile_definitions(black_movie_skip_test PRIVATE
@@ -130,6 +133,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${BLACK_GEN_DIR}"
         "${XBOXRECOMP_DIR}/include"
+        "${XBOXRECOMP_DIR}/src"
     )
     add_test(NAME black_movie_skip COMMAND black_movie_skip_test)
     target_link_libraries(black_movie_skip_test PRIVATE m)
@@ -170,6 +174,7 @@ target_link_libraries(black_frame PRIVATE xboxrecomp OpenSSL::Crypto m)
 target_include_directories(black_frame PRIVATE
     "${BLACK_GEN_DIR}"
     "${XBOXRECOMP_DIR}/include"
+    "${XBOXRECOMP_DIR}/src"
     "${XBOXRECOMP_DIR}/src/nv2a_vk"
 )
 if(RECOMP_TRACE_UNRESOLVED_STUBS)

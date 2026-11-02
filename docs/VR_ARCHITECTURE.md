@@ -148,13 +148,15 @@ leave the trace off.
 
 The performance and synthetic-mesh reference ELF SHA-256 is
 `cfab746bc2a1be6ca38fbe23bcc8138070d874167e487ce6f5de17fdf1c20152`.
-The installed gun/reticle candidate is
-`568e0e3679bd9d742ad4716ed8d323cd0aa75f5f4d63908fe9e3de806019c86e`
-(Build ID `1f875898403bffcb973bdbeb55438cbe4e281910`). Full-resolution
-gun/reticle image checks are tracked in `reports/black-gun-reticle/`.
+The installed gun/reticle and manual movie-skip build is
+`20fa990033fe5496afd6f29a43ccca3d69da1ce7db9796534b4323f2be15ecf5`
+(Build ID `85bf7f8661828d5fbde572379e677defa44d315a`). Full-resolution
+gun/reticle image checks are tracked in `reports/black-gun-reticle/`; native
+movie-skip build/test records are in `reports/black-cutscene-skip/native/`.
 Launcher SHA-256 is
 `8513886521b642bf176c9ba2d9403094470760b154de419dfbc1677da131a802`.
-The `cfab746b…` ELF and previous `cd3f9a90…` baseline remain recovery copies.
+The pre-skip `568e0e36…` ELF and previous `cd3f9a90…` baseline remain recovery
+copies; `cfab746b…` remains the active performance reference.
 Compact evidence is in
 `reports/black-hand-live-fix/`, `reports/black-hand-aim-worn/`,
 `reports/black-aim-probe/`, `reports/black-eye1024/` and `reports/perf-6dof/`.
@@ -176,6 +178,27 @@ At 35.35 seconds the world is visible; three ready samples establish core state
 7.6 game units; right-trigger input raises the shot counter from 0 to 15.
 No guest state is forced. The bounded run ends deliberately after the input
 sequence at 68.48 seconds; its cleanup signal is not a game crash.
+
+## Cutscene skipping
+
+During a non-looping movie, release A, then hold the physical A button for
+half a second to skip; release it once playback ends. Each clip requires its
+own fresh hold. A tap or A held from a previous menu does not skip a new clip.
+Looping menu backgrounds keep playing.
+
+The native `0C4570` wrapper samples the focused OpenXR pad directly, avoiding
+host keyboard/SDL fallback. A monotonic 500 ms hold marks the movie's existing
+EOF byte only after rechecking its manager, scene, movie, decoder and request
+identity. Opening, failed, ended, looping, stop-pending and replacement-pending
+movies retain the generated path. Focus loss and identity changes reset the
+hold; a post-pump check also resets it when the original decoder reaches EOF.
+The original loader still owns movie completion and teardown. No mission state
+or scripted gameplay transition is forced.
+
+The existing developer `RECOMP_BLACK_SKIP_MOVIES` and
+`RECOMP_BLACK_SKIP_STARTUP_VIDEOS` overrides retain their automatic behavior;
+normal launches use the manual control. This change does not add a global
+button filter, so release A after the skip before using the next screen.
 
 ## Inputs and source identity
 

@@ -14,6 +14,7 @@
 #define MAP_ANONYMOUS MAP_ANON
 #endif
 
+#include <input/xinput_xbox.h>
 #include <xbox/recomp_regs.h>
 #include <recomp_types.h>
 
@@ -25,6 +26,8 @@ enum {
     TEST_MANAGER = TEST_MAIN + 0x2026Cu,
     TEST_MOVIE = 0x00300000u,
     TEST_DECODER = 0x00310000u,
+    TEST_MOVIE2 = 0x00320000u,
+    TEST_DECODER2 = 0x00330000u,
     TEST_STACK = 0x00700000u,
     TEST_CONTIG_MAIN = 0x8068D000u,
     TEST_CONTIG_MANAGER = TEST_CONTIG_MAIN + 0x2026Cu,
@@ -40,6 +43,10 @@ ptrdiff_t g_xbox_mem_offset;
 static uint8_t *s_memory;
 static int s_physical_memory_available;
 static unsigned s_generated_calls;
+static int s_xr_connected;
+static int s_xr_a_down;
+static unsigned s_xr_input_calls;
+static void (*s_generated_hook)(void);
 
 static void fail(const char *message)
 {
@@ -71,11 +78,26 @@ void *xbox_GetPhysicalMemoryBase(void)
     return s_physical_memory_available ? s_memory + 0x80000000u : NULL;
 }
 
+static DWORD test_xr_input(DWORD port, XBOX_INPUT_STATE *state)
+{
+    s_xr_input_calls++;
+    if (port != 0 || !s_xr_connected || !state)
+        return ERROR_DEVICE_NOT_CONNECTED;
+    memset(state, 0, sizeof(*state));
+    state->Gamepad.bAnalogButtons[XBOX_BUTTON_A] = s_xr_a_down ? 255 : 0;
+    return ERROR_SUCCESS;
+}
+
 void sub_000C4570_gen(void)
 {
     s_generated_calls++;
     g_eax = 0xA11CEu;
     g_esp += 4u;
+    if (s_generated_hook) {
+        void (*hook)(void) = s_generated_hook;
+        s_generated_hook = NULL;
+        hook();
+    }
 }
 
 void sub_002401D2(void) {}
@@ -95,6 +117,39 @@ static void movie_env(const char *all, const char *startup)
     set_env("RECOMP_BLACK_SKIP_MOVIES", all);
     set_env("RECOMP_BLACK_SKIP_STARTUP_VIDEOS", startup);
     black_movie_skip_test_reset();
+    xbox_input_get_hook = NULL;
+    s_xr_connected = 1;
+    s_xr_a_down = 0;
+    s_xr_input_calls = 0;
+    s_generated_hook = NULL;
+}
+
+static void physical_movie(void)
+{
+    movie_env(NULL, NULL);
+    xbox_input_get_hook = test_xr_input;
+    s_xr_connected = 1;
+    s_xr_a_down = 0;
+    black_movie_skip_test_set_now_ns(1000000000u);
+}
+
+static void set_test_time(uint64_t now_ns)
+{
+    black_movie_skip_test_set_now_ns(now_ns);
+}
+
+static void set_stem(uint32_t manager, const char *stem)
+{
+    memset(guest_ptr(manager + 0x84u), 0, 64u);
+    if (stem)
+        memcpy(guest_ptr(manager + 0x84u), stem, strlen(stem) + 1u);
+}
+
+static void set_path(uint32_t manager, const char *path)
+{
+    memset(guest_ptr(manager + 0x44u), 0, 64u);
+    if (path)
+        memcpy(guest_ptr(manager + 0x44u), path, strlen(path) + 1u);
 }
 
 static void fixture(const char *stem, int playing)
@@ -133,6 +188,21 @@ static void expect_generated(const char *message)
         fail("generated fallback register/stack result was changed by wrapper");
     if (*guest_ptr(TEST_MOVIE + 0x62u))
         fail("generated fallback path marked movie ended");
+}
+
+static void expect_generated_preserving_eof_at(uint32_t movie_va,
+                                               const char *message)
+{
+    unsigned calls = s_generated_calls;
+    g_eax = 0x12345678u;
+    g_esp = TEST_STACK;
+    sub_000C4570();
+    if (s_generated_calls != calls + 1u)
+        fail(message);
+    if (g_eax != 0xA11CEu || g_esp != TEST_STACK + 4u)
+        fail("generated EOF/teardown path changed register or stack behavior");
+    if (!*guest_ptr(movie_va + 0x62u))
+        fail("generated EOF/teardown path cleared the native ended byte");
 }
 
 static void expect_skipped_at(uint32_t movie_va, const char *message)
@@ -193,6 +263,204 @@ static void test_startup_stem_is_case_insensitive(void)
     fixture("LO_n_US", 1);
     movie_env("0", "1");
     expect_skipped("startup-only mode was ignored when all-movies was zero");
+}
+
+static void test_physical_a_hold_boundary_and_native_eof(void)
+{
+    fixture("C_N_Us", 1);
+    physical_movie();
+    expect_generated("released XR A did not arm the active movie");
+
+    s_xr_a_down = 1;
+    set_test_time(1100000000u);
+    expect_generated("first physical A hold request ended too early");
+    set_test_time(1599999999u);
+    expect_generated("physical A hold ended before 500 ms");
+    set_test_time(1600000000u);
+    expect_skipped("physical A held for 500 ms did not end the movie");
+    expect_generated_preserving_eof_at(TEST_MOVIE,
+        "duplicate physical request bypassed generated EOF/teardown");
+}
+
+static void test_release_to_arm_and_input_source_requirements(void)
+{
+    fixture("C_N_Us", 1);
+    physical_movie();
+    s_xr_a_down = 1; /* A can already be down when the movie becomes eligible. */
+    set_test_time(1100000000u);
+    expect_generated("menu-held XR A auto-skipped a newly eligible movie");
+    set_test_time(3000000000u);
+    expect_generated("menu-held XR A armed without a release");
+
+    s_xr_a_down = 0;
+    expect_generated("release did not arm the current movie");
+    s_xr_a_down = 1;
+    set_test_time(3100000000u);
+    expect_generated("fresh A press skipped before its hold interval");
+    set_test_time(3600000000u);
+    expect_skipped("release-armed physical A hold did not skip the movie");
+
+    fixture("C_N_Us", 1);
+    physical_movie();
+    xbox_input_get_hook = NULL; /* No XR hook: no host-pad/keyboard fallback. */
+    s_xr_a_down = 1;
+    set_test_time(100000000000u);
+    expect_generated("missing focused XR hook accepted a host/fake A state");
+    if (s_xr_input_calls)
+        fail("missing XR hook unexpectedly polled the test input callback");
+}
+
+static void test_movie_decoder_and_stem_replacement_disarm_hold(void)
+{
+    fixture("CUT_ONE", 1);
+    physical_movie();
+    expect_generated("initial release did not arm the first movie");
+    s_xr_a_down = 1;
+    set_test_time(1100000000u);
+    expect_generated("first movie hold ended too early");
+    set_test_time(1400000000u);
+    expect_generated("first movie hold unexpectedly completed");
+
+    put32(TEST_MAIN + 0x21084u, 2u);
+    set_test_time(1800000000u);
+    expect_generated("replacement scene inherited the prior movie hold");
+
+    put32(TEST_MANAGER, TEST_MOVIE2);
+    put32(TEST_MOVIE2 + 0x48u, 0x1Cu);
+    put32(TEST_MOVIE2 + 0x4Cu, TEST_DECODER2);
+    g_esi = TEST_MOVIE2;
+    set_path(TEST_MANAGER, "movies/CUT_TWO.xmv");
+    set_stem(TEST_MANAGER, "CUT_TWO");
+    set_test_time(2000000000u);
+    expect_generated("replacement movie inherited the prior movie hold");
+    set_test_time(2600000000u);
+    expect_generated("held A became armed after pointer replacement");
+
+    set_path(TEST_MANAGER, "alternate/CUT_TWO.xmv");
+    set_test_time(2800000000u);
+    expect_generated("reused stem/path replacement retained the previous hold");
+
+    /* Reuse the same movie address with new decoder and stem identity. */
+    put32(TEST_MOVIE2 + 0x4Cu, TEST_DECODER2 + 0x100u);
+    set_stem(TEST_MANAGER, "CUT_THREE");
+    set_test_time(3000000000u);
+    expect_generated("reused movie pointer/stem retained the previous hold");
+    s_xr_a_down = 0;
+    expect_generated("release after decoder/stem replacement did not arm");
+    s_xr_a_down = 1;
+    set_test_time(3100000000u);
+    expect_generated("new decoder hold skipped before 500 ms");
+    set_test_time(3600000000u);
+    expect_skipped_at(TEST_MOVIE2,
+        "fresh physical hold did not skip the reused movie object");
+}
+
+static void test_ineligible_states_reset_hold(void)
+{
+    static const struct {
+        const char *name;
+        uint32_t offset;
+        uint32_t value;
+        int byte;
+        int natural_eof;
+    } barriers[] = {
+        { "opening manager", 0x1A8u, 0u, 0, 0 },
+        { "opening movie", 0x48u, 0u, 0, 0 },
+        { "failed open", 0x61u, 1u, 1, 0 },
+        { "natural EOF", 0x62u, 1u, 1, 1 },
+        { "pending stop", 0x1B8u, 1u, 1, 0 },
+        { "pending replacement", 0x1B9u, 1u, 1, 0 },
+        { "looping background", 0x198u, 1u, 0, 0 },
+    };
+    unsigned i;
+
+    for (i = 0; i < sizeof(barriers) / sizeof(barriers[0]); ++i) {
+        uint32_t base;
+        fixture("CUT_GATE", 1);
+        physical_movie();
+        expect_generated("release did not arm barrier test movie");
+        s_xr_a_down = 1;
+        set_test_time(1100000000u);
+        expect_generated("barrier test hold skipped immediately");
+        set_test_time(1500000000u);
+        base = (i == 1u || i == 2u || i == 3u) ? TEST_MOVIE : TEST_MANAGER;
+        if (barriers[i].byte)
+            put8(base + barriers[i].offset, (uint8_t)barriers[i].value);
+        else
+            put32(base + barriers[i].offset, barriers[i].value);
+        if (barriers[i].natural_eof)
+            expect_generated_preserving_eof_at(TEST_MOVIE,
+                "natural EOF did not remain on generated teardown path");
+        else
+            expect_generated("ineligible movie state bypassed generated pump");
+
+        if (barriers[i].byte)
+            put8(base + barriers[i].offset, 0u);
+        else
+            put32(base + barriers[i].offset, 0x1Cu);
+        expect_generated("A held through an ineligible state carried its hold");
+        s_xr_a_down = 0;
+        expect_generated("release after ineligible state did not re-arm");
+        s_xr_a_down = 1;
+        set_test_time(1600000000u);
+        expect_generated("fresh barrier-test hold skipped before 500 ms");
+        set_test_time(2100000000u);
+        expect_skipped("fresh hold after ineligible state did not skip");
+    }
+}
+
+static void test_focus_loss_resets_and_requires_release(void)
+{
+    fixture("CUT_FOCUS", 1);
+    physical_movie();
+    expect_generated("initial focus-test release did not arm");
+    s_xr_a_down = 1;
+    set_test_time(1100000000u);
+    expect_generated("focus-test hold skipped immediately");
+    set_test_time(1500000000u);
+    s_xr_connected = 0; /* XR pad_get returns disconnected when focus is lost. */
+    expect_generated("disconnected XR controller bypassed native pump");
+    s_xr_connected = 1;
+    set_test_time(3000000000u);
+    expect_generated("A held across focus loss resumed its old timer");
+    s_xr_a_down = 0;
+    expect_generated("focused XR release after loss did not arm");
+    s_xr_a_down = 1;
+    set_test_time(3100000000u);
+    expect_generated("post-focus hold skipped before 500 ms");
+    set_test_time(3600000000u);
+    expect_skipped("fresh post-focus A hold did not skip");
+}
+
+static void generated_reaches_natural_eof(void)
+{
+    put8(TEST_MOVIE + 0x62u, 1u);
+}
+
+static void test_generated_pump_eof_resets_same_movie_hold(void)
+{
+    unsigned input_calls;
+
+    fixture("CUT_GENERATED_EOF", 1);
+    physical_movie();
+    expect_generated("initial release did not arm generated-EOF test movie");
+    s_xr_a_down = 1;
+    set_test_time(1100000000u);
+    expect_generated("generated-EOF test hold skipped immediately");
+
+    set_test_time(1500000000u);
+    input_calls = s_xr_input_calls;
+    s_generated_hook = generated_reaches_natural_eof;
+    expect_generated_preserving_eof_at(TEST_MOVIE,
+        "generated pump did not preserve native EOF/register/stack state");
+    if (s_xr_input_calls != input_calls + 1u)
+        fail("post-generated reconciliation polled the XR input again");
+
+    /* Reopen exactly the same object, decoder, path, stem and scene while A
+     * remains down. The generated pump's EOF must have invalidated its hold. */
+    put8(TEST_MOVIE + 0x62u, 0u);
+    set_test_time(3000000000u);
+    expect_generated("reopened same movie inherited its pre-EOF A timer");
 }
 
 static void test_loop_stop_and_replace_paths_fall_back(void)
@@ -340,6 +608,12 @@ int main(void)
     test_default_off_and_zero();
     test_first_frame_and_all_movies();
     test_startup_stem_is_case_insensitive();
+    test_physical_a_hold_boundary_and_native_eof();
+    test_release_to_arm_and_input_source_requirements();
+    test_movie_decoder_and_stem_replacement_disarm_hold();
+    test_ineligible_states_reset_hold();
+    test_focus_loss_resets_and_requires_release();
+    test_generated_pump_eof_resets_same_movie_hold();
     test_loop_stop_and_replace_paths_fall_back();
     test_same_call_changes_fall_back_then_recover();
     test_interior_objects_in_mapped_contiguous_window();
