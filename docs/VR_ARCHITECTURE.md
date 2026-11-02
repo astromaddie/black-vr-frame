@@ -23,6 +23,45 @@ placed HUD, and smoother walking and stick turns.
 
 ## Current performance and aiming iteration
 
+The normal Steam profile now keeps **1728×1728 eyes** and uses a **90 Hz
+display**, multiview, foveation mode 2 and no added XR FXAA pass. Simulation
+remains 60 Hz at normal game speed; original blur stays off and the HUD remains
+two metres away. The capture-free first-room screen held **75.0–77.0 new stereo
+pictures/s** across ten five-second windows at elapsed 70–120 seconds
+(mean 76.12, zero reported missed XR refreshes). This meets the requested
+72 FPS floor in that unattended scene; combat, wider scenes and worn acceptance
+remain separate checks.
+
+| Display | XR FXAA | Mean new stereo FPS | Window range | Scored elapsed time |
+| --- | --- | ---: | ---: | --- |
+| 120 Hz | On | 67.16 | 66.7–67.6 | 70–95 s |
+| 120 Hz | Off | 72.74 | 72.1–73.3 | 70–95 s |
+| 90 Hz | Off | 76.48 | 76.0–77.0 | 70–95 s |
+| 90 Hz | Off | 76.12 | 75.0–77.0 | 70–120 s |
+
+All three screens used the same `cfab746b…` native ELF, 1728 eyes, multiview,
+foveation mode 2, normal game audio and default driver settings. Each setting
+has one measured run. At 120 Hz, FXAA-off reduced the two-eye composition span
+from about 1.4 to 0.3 ms, but later pre-capture windows dipped to 71.0/71.9 FPS.
+The 90 Hz display screen added margin without reducing image resolution. GPU
+frequency stayed 903 MHz, temperature was 72.3–75.9°C, and the simulation
+averaged 59.995 updates/s at 1.000× wall time over the extended screen.
+
+The FXAA-off L/R/M/H/A captures were inspected at original resolution: distinct
+world eyes and weapon/materials remain valid, with health/ammo and alpha kept
+in the separate HUD. Default-FXAA A lacked world captures because its dump
+interval fell beyond the run bound; prior same-ELF FXAA-on captures provide a
+qualitative reference. Eye-gaze action availability is logged, but this does
+not prove valid live gaze or physical controller acceptance. Evidence is in
+`reports/black-fxaa-ab/`.
+
+The installed launcher defaults `RECOMP_XR_FOVEATION=2` and
+`RECOMP_XR_FXAA=0`, preserving explicit overrides. BLACK's private per-app key
+`steam.app.3867396738.preferredRefreshRate` is 90 in live and saved SteamVR
+settings. It was changed through `vrcmd --set-settings-float` without restarting
+SteamVR; all other settings were verified unchanged. The temporary experiment
+first restored its old 120 Hz value, then final installation adopted 90 Hz.
+
 Controlled first-room screens at normal game speed now distinguish new stereo
 pictures from the 120 Hz display loop. On identical O1 code, the 70–95 second
 window measured a median **67.5 FPS at 1728×1728** and **90.5 FPS at 1024×1024**
@@ -79,7 +118,7 @@ not establish physical controller tracking or synthetic-run performance.
 Installed candidate ELF SHA-256 is
 `cfab746bc2a1be6ca38fbe23bcc8138070d874167e487ce6f5de17fdf1c20152`;
 launcher SHA-256 is
-`c0bbfb98c8f75608ceae0b95e44a7804a7f5af2d1c92e33b3f9f50fb66865ea2`.
+`8513886521b642bf176c9ba2d9403094470760b154de419dfbc1677da131a802`.
 The previous wearer-accepted `cd3f9a90…` ELF remains a recovery copy.
 Compact evidence is in
 `reports/black-aim-probe/`, `reports/black-eye1024/` and `reports/perf-6dof/`.
@@ -176,8 +215,9 @@ frames. Five nearby GPU windows average 10.38 ms game + 4.08 ms left eye +
 wearer acceptance. The earlier capture run used 72 Hz and incurred readback
 stalls, so its numbers are not an equivalent performance comparison.
 `reports/xr-refresh-120/summary.md` and the primary log retain the measurements.
-The per-app key `steam.app.3867396738.preferredRefreshRate` is set to 120 and
-read back live and from saved settings, without restarting SteamVR.
+That historical baseline used a 120 Hz per-app preference, verified live and
+from saved settings without restarting SteamVR. The current 90 Hz profile is
+described above.
 
 The original failure discarded every world replay because each guest GPU
 semaphore wait reset the upload ring 3–4 times per frame. The fix preserves
@@ -447,7 +487,8 @@ producer still runs; only its final blur strength is cleared. The action
 compositor's sole mode read selects its existing no-draw branch, without
 mutating the persistent mode. HUD/UI composition uses that shared compositor;
 the exact tutorial-popup blur still requires a visual check. Dialogs, text,
-glow, colour grading and FXAA are retained.
+glow and colour grading are retained. The current performance profile disables
+the native runtime's added XR FXAA pass independently of those original effects.
 
 The Steam launcher defaults `RECOMP_BLACK_MOTION_BLUR=0` and
 `RECOMP_BLACK_ACTION_BLUR=0`; setting either to `1` restores that original
@@ -535,8 +576,10 @@ native Steam title. Data defaults to `$XDG_DATA_HOME/black-vr-frame/game`, saves
 to its `saves/` folder, and logs to `$XDG_STATE_HOME/black-vr-frame`. One-shot
 `vr-diag` values select bounded development captures; normal launches do not
 force rendering, inject input or skip movies. `RECOMP_XR=0` selects flat output.
-Normal launches enable the 60 Hz world clock fix, multiview and 1728x1728 eyes;
-gaze foveation remains opt-in with `RECOMP_XR_FOVEATION=2`.
+Normal launches enable the 60 Hz world clock fix, hand aiming, multiview,
+1728x1728 eyes and foveation mode 2, with XR FXAA off. Explicit environment
+values can restore FXAA or disable foveation. BLACK's Steam preference selects
+the 90 Hz display mode.
 
 The host verifies title/entry/hash before guest entry. Saves default to
 `$XDG_DATA_HOME/black-vr-frame` or `~/.local/share/black-vr-frame`;

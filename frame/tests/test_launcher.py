@@ -8,7 +8,8 @@ import unittest
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "LAUNCH-STEAM-FRAME.sh"
 KEYS = ("RECOMP_XR_HUD_DISTANCE", "RECOMP_BLACK_MOTION_BLUR", "RECOMP_BLACK_ACTION_BLUR",
-        "RECOMP_BLACK_REALTIME_HZ", "RECOMP_BLACK_HAND_AIM", "RECOMP_XR_EYE_SIZE")
+        "RECOMP_BLACK_REALTIME_HZ", "RECOMP_BLACK_HAND_AIM", "RECOMP_XR_EYE_SIZE",
+        "RECOMP_XR_FOVEATION", "RECOMP_XR_FXAA")
 
 
 class LauncherSettings(unittest.TestCase):
@@ -29,8 +30,8 @@ class LauncherSettings(unittest.TestCase):
                 BLACK_FRAME_BINARY=str(binary), BLACK_TEST_RECORD=str(record))
             for key in KEYS:
                 environment.pop(key, None)
-            for values in (("2.0", "0", "0", "60", "1", "1728"),
-                           ("3.1", "1", "1", "30", "0", "1024")):
+            for values in (("2.0", "0", "0", "60", "1", "1728", "2", "0"),
+                           ("3.1", "1", "1", "30", "0", "1024", "0", "1")):
                 if values[0] == "3.1":
                     environment.update(zip(KEYS, values))
                 subprocess.run(["bash", str(LAUNCHER)], env=environment, check=True)
