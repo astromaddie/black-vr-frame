@@ -34,11 +34,11 @@ sequence at 68.48 seconds; its cleanup signal is not a game crash.
   `2041e5a97f1300dca128d51fc06e1ae32cea9f21`.
 - Original Windows runtime remains in `third_party/xboxrecomp`.
 - Native runtime: `third_party/frame-runtime`,
-  `e9d2a150f4f2122b598e360d22cc7b6f7bf9c0d8`.
-  The accepted flat artifact uses its parent `27f7a649242c044807a719248facfddaff1e2b0c`;
+  `9d1bb7035e06f8d123c689a368768d771ec6c752`.
+  The accepted flat artifact uses the earlier `27f7a649242c044807a719248facfddaff1e2b0c`;
   the current source adds default-off unresolved-stub diagnostics, shared-loader
   selection for Clang builds, semaphore-wait resource preservation and optional
-  fixed-forward foveation (disabled by default).
+  fixed-forward foveation (disabled by default) and paired multiview replay.
   `FRAME_PROVENANCE.md` records the imported native runtime and licenses.
 - Fourteen evidence-backed seeds: `scripts/icall_seed_functions.json`, SHA-256
   `974f23339f70991174d75e5fa53026ee830ff73f715b3bdafba236813a463a9d`.
@@ -175,6 +175,55 @@ during sampling. These results support testing shared world-eye rendering,
 but do not establish a single CPU/GPU bottleneck or promise a speedup.
 Compact results and reproduction details are in
 `reports/xr-render-profile/profile-report.md`.
+
+## Optional multiview replay
+
+The BLACK Steam launcher defaults to `RECOMP_XR_MULTIVIEW=1`; setting it to
+`0` selects the original separate eye passes. The shared runtime itself
+remains opt-in. Multiview selects a two-layer world target when available.
+Perspective world draws use one submission with `viewMask=3`;
+the vertex shader selects the eye matrix with `gl_ViewIndex`. Two matrices
+occupy 128 bytes of push constants. Contiguous screen-space and self-read
+draws retain their ordinary shaders and replay separately through each
+layer's 2D view. Existing FXAA, final eye images and XR publication remain
+the same. Guest state still advances once, independently of the eye count.
+
+The initial mode is single-sample. MSAA, unsupported features
+and optional resource/pipeline failures use the existing multipass renderer.
+Native foveation is disabled when this multiview prototype is selected.
+`[vr-multiview] active` confirms paired replay; a supported-feature message
+alone does not. `[vr-gpu-multiview]` reports paired replay and both-eye
+composition separately rather than assigning the shared work to one eye.
+
+The current native ELF is
+`2ad2851755b94cf0ac86b23c0ce8db8847eeacf2993b9663a4d6dd2e3a3c00f6`,
+Build ID `015c26eb81e9829856a30994a0675f00fe76a919`. Native incremental
+build and resolved dependencies pass. Four production shader variants
+compiled and passed SPIR-V validation; the default shader output remained
+identical across eight configurations.
+
+Matched 112-second Steam runs on that same ELF used 1728x1728 eyes, 120 Hz,
+the same first-room route and AA, with foveation off. Six FPS windows from
+70–100 seconds preceded the late image captures:
+
+| Mode | New stereo pictures/s | Replay CPU | Eye rendering GPU-clock spans |
+| --- | ---: | ---: | --- |
+| Separate passes | 52.97 | 1.19 ms | left 4.26 + right 4.10 ms |
+| Multiview | 58.93 | 0.82 ms | paired replay 5.68 + both-eye composition 1.30 ms |
+
+Multiview increased new stereo output by **11.3% in this single matched pair**.
+The runtime confirmed active two-layer rendering with 429 paired world draws.
+Both modes reported zero spoiled frames and missed XR submissions in the
+scored windows. Both later reported sixteen missed submissions near the image
+capture; those windows are excluded from the performance comparison. GPU
+temperature rose from 61.4 to 68.8 C for OFF and 64.9 to 70.4 C for ON, with
+578 MHz before/after both runs. Wider scenes and repeated trials can differ.
+
+Coordinator inspected all six full-resolution OFF/ON L/R/center images.
+World geometry, materials, lighting and HUD matched, with distinct eye views
+and expected animation differences. Compact logs, image hashes and PNGs are
+in `reports/xr-multiview-build/`. This establishes a working first-room
+optimization; wider gameplay and physical acceptance remain separate.
 
 ## Reproduction
 

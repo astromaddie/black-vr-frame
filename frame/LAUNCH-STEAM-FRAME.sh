@@ -9,6 +9,7 @@ state="${XDG_STATE_HOME:-$HOME/.local/state}/black-vr-frame"
 mkdir -p "$data" "$state"
 
 export RECOMP_XR="${RECOMP_XR:-1}"
+export RECOMP_XR_MULTIVIEW="${RECOMP_XR_MULTIVIEW:-1}"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-x11}"
 export DISPLAY="${DISPLAY:-:0}"
 export LD_LIBRARY_PATH="$here/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
