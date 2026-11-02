@@ -19,11 +19,16 @@ source = next(p.read_text() for p in generated.glob("recomp_*.c")
               if "void sub_0020F6A0(void)\n{" in p.read_text())
 patched = patch(source)
 assert patch(patched) == patched
+hand_patch = runpy.run_path(str(FRAME / "hand_patch.py"))["patch_function"]
+patched = hand_patch(patched, "0020F6A0")
+assert hand_patch(patched, "0020F6A0") == patched
+assert patched.index("black_hand_frame_begin(eax);") < patched.index("int _black_steps = black_sim_steps(eax);")
 a = patched.index("void sub_0020F6A0(void)\n{")
 body = patched[a:patched.index("\n/**", a)]
 prefix = r'''
 #define RECOMP_GENERATED_CODE
 #include "recomp_funcs.h"
+#include "nv2a_vk_hand.h"
 #undef NDEBUG
 #include <assert.h>
 #include <stdlib.h>
@@ -31,6 +36,12 @@ prefix = r'''
 #include <stdio.h>
 RECOMP_TLS RecompRegs _rr[1];
 ptrdiff_t g_xbox_mem_offset;
+void *xbox_GetMemoryBase(void) { return (void *)(uintptr_t)g_xbox_mem_offset; }
+size_t xbox_GetMappedSize(void) { return 0x800000; }
+void *xbox_GetPhysicalMemoryBase(void) { return NULL; }
+/* Link the real title hook in OFF mode; it must not touch the XR bridge. */
+int nv2a_vk_hand_epoch_begin(Nv2aHandSample *sample) { (void)sample; abort(); }
+void nv2a_vk_hand_epoch_tag(uint32_t address) { (void)address; abort(); }
 static int steps, transition;
 static unsigned updates, renders, inputs, timers;
 int black_sim_steps(uint32_t main_va) { assert(main_va == 0x100000); return steps; }
@@ -82,6 +93,7 @@ static void run(int count, int change, unsigned expected) {
     assert(g_esp == 0x700004 && g_esi == 0x12345678 && g_edi == 0x23456789);
 }
 int main(void) {
+    setenv("RECOMP_BLACK_HAND_AIM", "0", 1);
     void *memory = calloc(1, 0x800000); assert(memory);
     g_xbox_mem_offset = (ptrdiff_t)(uintptr_t)memory;
     run(-1, 0, 1); run(0, 0, 0); run(1, 0, 1); run(3, 0, 3); run(6, 0, 6);
@@ -97,5 +109,6 @@ with tempfile.TemporaryDirectory(prefix="black-sim-patch-") as directory:
     subprocess.run([os.environ.get("CC", "cc"), "-std=gnu11", "-w",
                     "-I" + str(generated),
                     "-I" + str(runtime / "include"),
-                    str(c), "-o", str(exe), "-lm"], check=True)
+                    "-I" + str(runtime / "src/nv2a_vk"),
+                    str(c), str(FRAME / "hand_aim.c"), "-o", str(exe), "-lm"], check=True)
     subprocess.run([str(exe)], check=True)

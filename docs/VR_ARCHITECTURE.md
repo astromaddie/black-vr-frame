@@ -15,11 +15,74 @@ multiview and gaze foveation delivered 55.5–119.2 new stereo pictures/s
 The performance comparisons later in this document predate the timing fix;
 they measure their stated builds, whose simulation speed followed render rate.
 
-The latest installed build uses real-time-paced 60 Hz world/camera updates,
+The accepted baseline uses real-time-paced 60 Hz world/camera updates,
 disables original camera/action blur, and extracts the HUD onto a separate
 two-metre panel. Actual eye/HUD/alpha captures verify the separation. In the
 subsequent worn check, the user reported no blur in what they saw, a comfortably
 placed HUD, and smoother walking and stick turns.
+
+## Current performance and aiming iteration
+
+Controlled first-room screens at normal game speed now distinguish new stereo
+pictures from the 120 Hz display loop. On identical O1 code, the 70–95 second
+window measured a median **67.5 FPS at 1728×1728** and **90.5 FPS at 1024×1024**
+(five windows, 90.3–91.4 FPS at 1024). These were off-head runs with multiview,
+gaze-mode foveation, normal audio, blur off and the two-metre HUD. They establish
+resolution scaling in this scene, not worn quality or sustained combat FPS.
+The lower-resolution captures are visibly coarser. The user chose 1728 as the
+normal launcher default and set a minimum target of 72 new stereo pictures/s
+at that resolution. The 1024 result remains a diagnostic performance/quality
+tradeoff, not the selected configuration.
+
+Generated-code O2 was tested on the same source and input route: median
+67.1 versus O1's 67.5 FPS, with all 17 native checks passing. Keep O1.
+`BLACK_GENERATED_OPT_LEVEL=1|2` retains a reproducible build experiment; it does
+not change the integer/aliasing/FP semantics flags or XMV reference settings.
+A separate supported Turnip `sysmem` screen was small and confounded; no
+driver override was enabled. GPU clock spans split flat-copy and HUD work from
+the guest interval: roughly 0.02 and 0.06 ms respectively at 1728, so those
+passes are not useful first optimization targets. These intervals include
+possible CPU/submission gaps and must not be called GPU utilization.
+
+The 6DOF prototype is enabled by the normal Steam launcher; bare-binary use
+opts in with `RECOMP_BLACK_HAND_AIM=1`, and an explicit `0` keeps the original
+behavior. The native build passes all 20 checks and two synthetic pose runs
+verify real player-ray and visible weapon changes. It reuses the supplied
+recompilation's actual local-player `1DBD50` firing path,
+after original spread, and retains the original collision/projectile branches.
+One rigid world transform moves the real muzzle/ray and temporary weapon/flash
+matrices together. Persistent game matrices and enemy rays stay unchanged.
+
+The first real local shot supplies the muzzle calibration and is transformed
+immediately. Before that trigger, the weapon renders in its original position.
+Calibration resets on player, scene or weapon/descriptor changes. Rendering
+without a simulation step still follows a newly latched hand pose. Immutable
+eye/gaze/hand snapshots are associated with the four existing flip-packet
+parameter writes and selected by the actual pushbuffer scanner; no commands,
+fences or guest updates are inserted. Tracking failure preserves the original
+behavior. Shot-time camera reconstruction uses the current unparented
+RwFrame modelling matrix: the draw-only camera state is reset between passes,
+and the retained LTM can still be dirty. Parented cameras fall back without
+adding a guest update or collision query. The test-only synthetic-pose option
+is explicitly labelled and excluded from tracked-controller and performance
+acceptance.
+
+Prototype limits: only the proven firing arm is transformed, the central HUD
+dot remains fixed, the muzzle is placed at the controller aim origin rather
+than a discovered skeleton grip, and camera-to-hand wall occlusion is not yet
+clamped. A fresh worn check is required before claiming physical aiming
+acceptance. The synthetic comparison moved the real ray origin by 0.135 metres
+and direction by 30.0 degrees; all four full-resolution eye images show the
+matching weapon pose, with HUD/alpha separation retained. These results do
+not establish physical controller tracking or synthetic-run performance.
+
+Installed candidate ELF SHA-256 is
+`cfab746bc2a1be6ca38fbe23bcc8138070d874167e487ce6f5de17fdf1c20152`;
+launcher SHA-256 is
+`c0bbfb98c8f75608ceae0b95e44a7804a7f5af2d1c92e33b3f9f50fb66865ea2`.
+The previous wearer-accepted `cd3f9a90…` ELF remains a recovery copy.
+Compact evidence is in
+`reports/black-aim-probe/`, `reports/black-eye1024/` and `reports/perf-6dof/`.
 
 | Area | Verified unattended | Remaining acceptance |
 | --- | --- | --- |
@@ -48,12 +111,13 @@ sequence at 68.48 seconds; its cleanup signal is not a game crash.
   `2041e5a97f1300dca128d51fc06e1ae32cea9f21`.
 - Original Windows runtime remains in `third_party/xboxrecomp`.
 - Native runtime: `third_party/frame-runtime`,
-  `7be440f567f716e2c75b130e27e1428b603b1fa3`.
+  `37a4dc776a692dc49f8ee6e0b763ed8b3a41b2c4`.
   The accepted flat artifact uses the earlier `27f7a649242c044807a719248facfddaff1e2b0c`;
   the current source adds default-off unresolved-stub diagnostics, shared-loader
   selection for Clang builds, semaphore-wait resource preservation,
   optional fixed/gaze-driven foveation, paired multiview replay and an absolute
-  eye-resolution override and BLACK HUD shader recognition.
+  eye-resolution override, BLACK HUD shader recognition, optional tracked
+  hand/eye pose epochs and split renderer clock telemetry.
   `FRAME_PROVENANCE.md` records the imported native runtime and licenses.
 - Fourteen evidence-backed seeds: `scripts/icall_seed_functions.json`, SHA-256
   `974f23339f70991174d75e5fa53026ee830ff73f715b3bdafba236813a463a9d`.
@@ -567,7 +631,7 @@ release promptly. Probes use headless Vulkan, flat or forced-render XR,
 isolated saves,
 `RECOMP_AUDIO=0` and `SDL_AUDIODRIVER=dummy`, keeping DSP/APU execution active.
 Never mute for tests. Record and verify the exact speaker and EQ identities,
-volumes and mute states on every exit. The latest verified baseline is 61%
+volumes and mute states on every exit. The latest verified baseline is 48%
 for the default speaker sink and 90% for `frame-speaker-eq-sink`, both unmuted.
 An earlier false audio comparator included a transient wpctl client PID;
 raw results and independent unchanged-output checks are retained.
@@ -587,8 +651,8 @@ Simulation tick/interpolation and wider rendering behavior still need coverage.
 | Draw or interaction | Native VR work still required |
 | --- | --- |
 | World camera and culling | Validate runtime eye views at 0/90/180° yaw and wider scene coverage |
-| Weapon, arms, muzzle flash | Preserve pass ownership; separate head view and actual aim/shot direction |
-| HUD, scopes, menus | Inventory native passes; explicit depth and compositor placement |
+| Weapon, arms, muzzle flash | Native synthetic mesh/ray proof complete; physical grip, wall occlusion and other firing arms remain |
+| HUD, scopes, menus | Two-metre extracted HUD accepted; scopes/menus and hand-aim reticle remain |
 | Blur, reflections, screen effects | Inventory history/feedback and supply correct per-eye sources |
 | Scripted cameras and movies | Detect native state and provide comfortable cinema presentation |
 | Controls | Physical Frame map, focus/recentre and gameplay response in XR |

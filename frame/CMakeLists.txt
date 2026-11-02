@@ -9,6 +9,13 @@ set(XBOXRECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/frame-runtime"
     CACHE PATH "Pinned native Xbox runtime")
 set(BLACK_GEN_DIR "${CMAKE_BINARY_DIR}/gen" CACHE PATH
     "Directory produced by frame/generate.py")
+set(BLACK_GENERATED_OPT_LEVEL "1" CACHE STRING
+    "Optimization level for generated BLACK retail C sources (1 or 2)")
+set_property(CACHE BLACK_GENERATED_OPT_LEVEL PROPERTY STRINGS 1 2)
+if(NOT BLACK_GENERATED_OPT_LEVEL MATCHES "^[12]$")
+    message(FATAL_ERROR
+        "BLACK_GENERATED_OPT_LEVEL must be 1 or 2, got '${BLACK_GENERATED_OPT_LEVEL}'.")
+endif()
 option(BLACK_FRAME_TESTS_ONLY
     "Build BLACK host unit tests without configuring the Vulkan runtime" OFF)
 option(RECOMP_TRACE_UNRESOLVED_STUBS
@@ -54,6 +61,20 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blur.py"
                 "${BLACK_GEN_DIR}" "${XBOXRECOMP_DIR}")
+    add_test(NAME black_aim_probe
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_aim_probe.py"
+                "${BLACK_GEN_DIR}" "${XBOXRECOMP_DIR}")
+    add_executable(black_aim_math_test tests/test_aim_math.c)
+    target_include_directories(black_aim_math_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${XBOXRECOMP_DIR}/src/nv2a_vk")
+    target_link_libraries(black_aim_math_test PRIVATE m)
+    add_test(NAME black_aim_math COMMAND black_aim_math_test)
+    add_executable(black_aim_epoch_test tests/test_aim_epoch.c)
+    target_include_directories(black_aim_epoch_test PRIVATE "${XBOXRECOMP_DIR}/src/nv2a_vk")
+    add_test(NAME black_aim_epoch COMMAND black_aim_epoch_test)
+    add_test(NAME black_hand_aim
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_hand_aim.py"
+            "${BLACK_GEN_DIR}" "${XBOXRECOMP_DIR}")
     add_test(NAME black_launcher
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_launcher.py")
     set(BLACK_XMV_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/xmv_generated_oracle.c")
@@ -136,6 +157,8 @@ find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 add_executable(black_frame
     ac97.c
     main.c
+    aim_probe.c
+    hand_aim.c
     native_hooks.c
     movie_skip.c
     xmv_convert.c
@@ -145,6 +168,7 @@ target_link_libraries(black_frame PRIVATE xboxrecomp OpenSSL::Crypto m)
 target_include_directories(black_frame PRIVATE
     "${BLACK_GEN_DIR}"
     "${XBOXRECOMP_DIR}/include"
+    "${XBOXRECOMP_DIR}/src/nv2a_vk"
 )
 if(RECOMP_TRACE_UNRESOLVED_STUBS)
     target_compile_definitions(black_frame PRIVATE RECOMP_TRACE_UNRESOLVED_STUBS)
@@ -153,9 +177,9 @@ endif()
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     # The lifted code models x86 signed char, wrapping integer arithmetic and
     # non-contracted floating-point operations. Keep the chunks at the
-    # runtime's known, bounded optimization level.
+    # runtime's selected, bounded optimization level.
     set_source_files_properties(${BLACK_GENERATED_SOURCES} PROPERTIES
-        COMPILE_OPTIONS "-O1;-w;-fno-strict-aliasing;-fwrapv;-fsigned-char;-ffp-contract=off")
+        COMPILE_OPTIONS "-O${BLACK_GENERATED_OPT_LEVEL};-w;-fno-strict-aliasing;-fwrapv;-fsigned-char;-ffp-contract=off")
     target_compile_options(black_frame PRIVATE -fsigned-char -ffp-contract=off)
     set_source_files_properties(xmv_convert.c PROPERTIES
         COMPILE_OPTIONS "-O3;-fno-strict-aliasing;-fwrapv;-ffp-contract=off")
