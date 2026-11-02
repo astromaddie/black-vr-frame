@@ -15,10 +15,11 @@ multiview and gaze foveation delivered 55.5–119.2 new stereo pictures/s
 The performance comparisons later in this document predate the timing fix;
 they measure their stated builds, whose simulation speed followed render rate.
 
-The latest installed build uses 60 Hz world/camera updates at real-time speed,
+The latest installed build uses real-time-paced 60 Hz world/camera updates,
 disables original camera/action blur, and extracts the HUD onto a separate
-two-metre panel. Actual eye/HUD/alpha captures verify the separation; the
-new build's worn comfort and tutorial-popup check remain pending.
+two-metre panel. Actual eye/HUD/alpha captures verify the separation. In the
+subsequent worn check, the user reported no blur in what they saw, a comfortably
+placed HUD, and smoother walking and stick turns.
 
 | Area | Verified unattended | Remaining acceptance |
 | --- | --- | --- |
@@ -407,8 +408,14 @@ and one full-screen draw retained in the eyes. Coordinator inspected all
 five original captures: L/R contain the distinct world and weapon without
 health/ammo/crosshair; H contains those UI elements; A has their isolated
 alpha with the rest transparent. The active OpenXR HUD quad is 2.00 m away.
-This verifies placement and first-room output, not worn comfort or a specific
-tutorial-popup instance. Compact proof is in `reports/black-hud-fix-final/`.
+Compact capture proof is in `reports/black-hud-fix-final/`.
+
+The same ELF then completed a 240-second worn check with normal game audio.
+The user reported "No blur in what I saw", "Comfortably placed" for the HUD,
+and "Smoother now" for walking and stick turns. This accepts the observed
+blur, HUD comfort and movement changes; it does not establish coverage of
+every tutorial popup or sustained 90 FPS. Compact session evidence and the
+wearer feedback are in `reports/black-hud-worn/summary.md`.
 
 Installed ELF SHA-256:
 `cd3f9a90b5fd1977c835c19e18b471d55e2eccd9dc4d2e7de6f9b6b93cbb9cd0`,
