@@ -66,6 +66,12 @@
     "source": "mission-loader-runtime"
   },
   {
+    "start": "0x0006FFA0",
+    "flags": 2,
+    "seen": "unresolved",
+    "source": "loading-loop-register-epilogues"
+  },
+  {
     "start": "0x00070014",
     "flags": 2,
     "seen": "unresolved",
