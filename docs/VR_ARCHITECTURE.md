@@ -91,7 +91,7 @@ hand aiming is active, its original fixed centre dot is replaced by a stereo
 direction marker on the gun's continuous aim ray. The marker uses a nominal
 20-metre depth; it does not predict a collision or remove original bullet spread.
 
-The current native build passes all 21 checks. Earlier synthetic pose runs
+The current native build passes all 24 checks. Earlier synthetic pose runs
 verify real player-ray and visible weapon changes. The implementation reuses the supplied
 recompilation's actual local-player `1DBD50` firing path,
 after original spread, and retains the original collision/projectile branches.
@@ -148,14 +148,14 @@ leave the trace off.
 
 The performance and synthetic-mesh reference ELF SHA-256 is
 `cfab746bc2a1be6ca38fbe23bcc8138070d874167e487ce6f5de17fdf1c20152`.
-The installed gun/reticle and manual movie-skip build is
-`20fa990033fe5496afd6f29a43ccca3d69da1ce7db9796534b4323f2be15ecf5`
-(Build ID `85bf7f8661828d5fbde572379e677defa44d315a`). Full-resolution
+The installed stereo-correction build is
+`7e2bf60527f9d81c478bc75af0b97e2f992eacfb9b782fc336b4b85115dd7850`
+(Build ID `c6c75f46fea5eeb81a10295514470a7bf43d2271`). Full-resolution
 gun/reticle image checks are tracked in `reports/black-gun-reticle/`; native
 movie-skip build/test records are in `reports/black-cutscene-skip/native/`.
 Launcher SHA-256 is
 `8513886521b642bf176c9ba2d9403094470760b154de419dfbc1677da131a802`.
-The pre-skip `568e0e36…` ELF and previous `cd3f9a90…` baseline remain recovery
+The pre-correction `20fa9900…` ELF and previous `cd3f9a90…` baseline remain recovery
 copies; `cfab746b…` remains the active performance reference.
 Compact evidence is in
 `reports/black-hand-live-fix/`, `reports/black-hand-aim-worn/`,
@@ -356,6 +356,74 @@ Compact results and reproduction details are in
 
 ## Optional multiview replay
 
+The pending draw batch may instance constant-only updates in flat rendering.
+Stereo recording keeps one projection and HUD classification per recorded
+event, so an appended instance must have the same viewport, perspective
+classification and recovered projection, including its near/depth terms.
+Otherwise I split it into another recorded draw. Plain screen-space draws
+also stay separate so their HUD bounds cannot come from another instance.
+Compatible world instances remain batched; flat rendering is unchanged.
+`RECOMP_DRAW_STATS=1` reports these splits as `[vr-instance]`.
+
+I found this lost-per-instance-state case while investigating flickering
+models and one-eye explosions on November 4. The production-function
+regression covers projection changes, borrowed projections, viewport
+changes, translated instances and the flat path. The first-room baseline
+only appended about three instances per frame, so this guard alone does
+not explain the wider rendering problem.
+
+The executor also had an optional CPU bounding-box optimization which
+discarded batches outside the guest's 80.1-by-50.6-degree camera before
+the stereo recorder saw them. The baseline logged 73–84 discarded draws
+per frame. I added `NV2A_BACKEND_RAW_REPROJECT`: the Vulkan backend requests
+it for XR or a stereo probe, retaining these batches for actual per-eye GPU
+clipping. Flat backends retain the old optimization. Face culling, depth,
+stencil and the game's own visibility logic are unchanged. Draw statistics
+still report how many batches the stock-camera test would discard, labelled
+`retained for reprojection`. The production culler test exercises geometry
+outside the stock camera but inside a wider eye's field of view.
+
+The first-room paired capture also reproduced the one-eye flame with
+foveation off, and it remained one-eyed with CPU batch culling disabled.
+Its vertex program produces `oPos = v0*c98+c97`: x/y are already surface
+coordinates and z is the original 24-bit surface depth. These draws used to
+stay at identical screen coordinates while testing against different eye
+depth images. I now recognize that position expression by its instructions,
+reconstruct clip coordinates from the final pixels/depth, and apply the
+existing per-eye transform. Only depth-tested, blended draws with a known
+world projection use this path; HUD and full-screen composites keep their
+original rules. Depth testing stays enabled, and there is no fixed-distance
+effect plane. The same shader conversion works in multiview and multipass.
+
+`RECOMP_XR_EFFECT_TRACE=1` records at most 32 samples of this semantic path,
+including its original input, scale/bias constants and output position.
+`RECOMP_DRAW_STATS=1` counts the reprojected effect draws. The focused
+regression uses an actual captured particle vertex with asymmetric eye
+FOVs and a rotated/translated head, checks projected x/y and depth, and
+validates four generated Vulkan shaders: ordinary world and screen particles,
+each in single-eye and multiview form. The native build passes all 24 tests;
+the local shader checks also pass Vulkan 1.2 compilation and SPIR-V validation.
+
+I captured the correction on ELF
+`7e2bf60527f9d81c478bc75af0b97e2f992eacfb9b782fc336b4b85115dd7850`,
+Build ID `c6c75f46fea5eeb81a10295514470a7bf43d2271`, with 1728-square eyes,
+multiview, foveation mode 2 and the default culler setting. The first-room
+window flame is now visible in both eyes, before and after firing, with the
+window beam still occluding it. The baseline and cull-off captures had the
+flame in the left eye only. One 300-frame interval retained 73 stock-camera
+off-screen draws per frame, reprojected 8,252 particle draws and split 1,199
+constant-only draws. The culler reported zero check mismatches. These are
+rendering-correctness counts, not a matched performance comparison.
+
+The images are under `reports/black-render-flicker/captures/`, with the
+corrected pairs in `final/room-pre-fire` and `final/after-fire`; native checks
+and the run identity are in `reports/black-render-flicker/native/final-renderer/`.
+The outdoor scene still needs its own comparison before attributing all
+missing geometry to this correction. The scripted and live pad routes now
+accept `rsl`, `rsr`, `rsu` and `rsd`, using normal right-stick input to reach
+that area. Their production-parser regression covers both routes and release
+timing, alongside the existing buttons and left-stick controls.
+
 The BLACK Steam launcher defaults to `RECOMP_XR_MULTIVIEW=1`; setting it to
 `0` selects the original separate eye passes. The shared runtime itself
 remains opt-in. Multiview selects a two-layer world target when available.
@@ -420,8 +488,8 @@ reuses Stargate's 12 ms filter and 1.5-degree leash. Samples older than
 100 ms are rejected; a blink can hold the last direction for 330 ms, then
 the renderer selects the generous centered 0.55/0.90 profile. Missing
 features, resources or optional pipelines preserve fixed foveation or
-full-quality multiview as applicable. The normal launcher leaves foveation
-off; multiview remains on.
+full-quality multiview as applicable. The current normal launcher enables
+foveation mode 2 with multiview, as described in the profile above.
 
 A same-binary 112-second comparison at 1728x1728 per eye and 120 Hz measured:
 
