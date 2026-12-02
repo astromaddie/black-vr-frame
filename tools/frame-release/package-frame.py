@@ -72,6 +72,8 @@ def main():
         if f.is_symlink() or Path(p).suffix.lower() in BAD_SUFFIX:
             continue
         put("source/third_party/frame-runtime/" + p, f.read_bytes(), f.stat().st_mode & 0o111 != 0)
+    put("source/REVISION", git(ROOT, "rev-parse", "HEAD").encode() + b"\n")
+    put("source/third_party/frame-runtime/REVISION", git(runtime, "rev-parse", "HEAD").encode() + b"\n")
     put("install-black.sh", (HERE / "install-black.sh").read_bytes(), True)
     put("steam/steam_shortcut.py", (HERE / "steam_shortcut.py").read_bytes())
     put("README.txt", (HERE / "README.txt").read_bytes())

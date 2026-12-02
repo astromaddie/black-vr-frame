@@ -15,9 +15,12 @@ the supported release (sha256 df2739c372d254a90aeeccf5971d12097f22d89fbb90db021f
 The PS2 version and other Xbox releases don't work.
 
 The Frame needs these to build: clang, cmake, ninja, python3 (with venv), pkg-config, and the
-development files for Vulkan, SDL2, OpenSSL, libepoxy, glslang, SPIRV-Tools and OpenXR. The
+development files for Vulkan, SDL2 and libepoxy (found with pkg-config), OpenSSL, and glslang and
+OpenXR (found as CMake packages, glslangConfig.cmake and OpenXRConfig.cmake, not pkg-config).
+If your OpenXR package lacks its CMake files or ships only a static archive, pass
+--openxr-loader PATH with a libopenxr_loader.so.1 (the headers still come from the package). The
 first run also needs the internet once, to get Capstone for the generator. The install
-builds with two compiler jobs, so give it a long while.
+builds with two compiler jobs, so give it a long while. The first build runs hot and long, so it runs at low priority.
 
 Install, on the Frame (a terminal in Desktop Mode, or SSH):
 

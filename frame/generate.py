@@ -482,7 +482,12 @@ def _toolkit_revision(toolkit: Path) -> str | None:
             text=True, capture_output=True,
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
-        return None
+        # A source package has no .git; it carries the commit in a REVISION file.
+        try:
+            text = (toolkit / "REVISION").read_text().strip()
+        except OSError:
+            return None
+        return text if re.fullmatch(r"[0-9a-f]{40}", text) else None
 
 
 def generate(xbe: Path, toolkit: Path, seed_file: Path, output: Path) -> Path:

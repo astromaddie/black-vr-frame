@@ -81,6 +81,8 @@ if [[ $uninstall -eq 1 ]]; then
     game_running && die "a game is running; quit it first (Steam restarts to drop the entry)"
     appid="$(python3 "$helper" appid "$name" 2>/dev/null || true)"
     python3 "$helper" remove "$name"
+    rm -f "$HOME"/.local/share/Steam/userdata/*/config/shortcuts.vdf.black-backup \
+          "$HOME"/.local/share/Steam/config/config.vdf.black-backup
     if [[ -n "$appid" ]]; then
         # SteamVR keeps its own copy of its settings and rewrites it while it runs: leave it then
         if ! pgrep -x vrserver >/dev/null 2>&1; then
@@ -156,8 +158,11 @@ fi
 
 # ---- generate and build ---------------------------------------------------------
 log="$install_dir/build.log"
+# the first build runs the Frame hot for a long time: keep it at low priority
+nice=(nice -n 10)
+command -v ionice >/dev/null && nice=(ionice -c 3 nice -n 10)
 say "Generating the game code from your default.xbe (this takes a while; log: $log) ..."
-(cd "$src" && "$py" frame/generate.py --xbe "$game/default.xbe") >"$log" 2>&1 \
+(cd "$src" && "${nice[@]}" "$py" frame/generate.py --xbe "$game/default.xbe") >"$log" 2>&1 \
     || { tail -n 20 "$log" >&2; die "the generator failed; the full log is $log"; }
 tail -n 2 "$log"
 
@@ -165,7 +170,7 @@ say "Compiling with $jobs jobs (this takes a long while) ..."
 cmake_args=(-S "$src/frame" -B "$src/build-frame" -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo
     "-DBLACK_GEN_DIR=$src/build-frame/gen" -DNV2A_VK_XR=ON -DBUILD_TESTING=OFF)
 [[ -z "$loader" ]] || cmake_args+=("-DNV2A_VK_OPENXR_LOADER=$loader")
-{ CC=clang cmake "${cmake_args[@]}" && cmake --build "$src/build-frame" --parallel "$jobs"; } >>"$log" 2>&1 \
+{ CC=clang "${nice[@]}" cmake "${cmake_args[@]}" && "${nice[@]}" cmake --build "$src/build-frame" --parallel "$jobs"; } >>"$log" 2>&1 \
     || { tail -n 30 "$log" >&2; die "the build failed; the full log is $log"; }
 [[ -x "$src/build-frame/black_frame" ]] || die "the build finished without black_frame"
 
