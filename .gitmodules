@@ -34,5 +34,5 @@
 	shallow = true
 [submodule "third_party/frame-runtime"]
 	path = third_party/frame-runtime
-	url = git@github.com:astromaddie/black-frame-runtime.git
+	url = https://github.com/astromaddie/black-frame-runtime.git
 	branch = frame

@@ -741,7 +741,7 @@ process group, with a recorded TERM/KILL exit distinct from a game crash.
   camera is exercised by the first-mission run.
 
 The original Windows toolkit independently contains equivalent LAHF and TOP
-rotation handling. Claude's bounded audits found no concrete correctness
+rotation handling. Bounded audits found no concrete correctness
 issue in these two changes; coordinator review checked the production
 register types and emitted stack helpers. SAHF and production SSE behavior
 were preserved. Broader x87 tag-word/status fidelity remains separate work.
