@@ -14,7 +14,7 @@
 #   --title NAME         library title (default "BLACK")
 #   --jobs N             compiler jobs (default 2; the Frame shares its memory with the headset)
 #   --openxr-loader PATH a libopenxr_loader.so.1 to build against and ship in lib/
-#                        (default: the system one)
+#                        (default: SteamVR's at /opt/steamvr/bin/linuxarm64, else the system one)
 #
 # The game code is generated from your default.xbe on this machine and compiled here, so the
 # first run takes a long while. Nothing from the game is in the download. Running it again
@@ -129,6 +129,9 @@ missing=()
 for t in clang cmake ninja python3 pkg-config; do command -v "$t" >/dev/null || missing+=("$t"); done
 [[ ${#missing[@]} -eq 0 ]] || die "missing build tools: ${missing[*]} (see README.txt for the list)"
 python3 -c 'import venv, ensurepip' 2>/dev/null || die "python3 needs its venv module"
+# the Frame has no OpenXR package, only SteamVR's loader; the runtime source bundles the headers
+steamvr_loader=/opt/steamvr/bin/linuxarm64/libopenxr_loader.so
+[[ -n "$loader" || ! -f "$steamvr_loader" ]] || loader="$steamvr_loader"
 [[ -z "$loader" || -f "$loader" ]] || die "no such file: $loader"
 
 # ---- sources -------------------------------------------------------------------
@@ -179,13 +182,14 @@ rm -rf "$install_dir/lib"
 mkdir -p "$install_dir/lib"
 cp "$src/build-frame/black_frame" "$install_dir/black_frame"
 cp "$src/frame/LAUNCH-STEAM-FRAME.sh" "$install_dir/LAUNCH-STEAM-FRAME.sh"
-if [[ -n "$loader" ]]; then
-    cp -L "$loader" "$install_dir/lib/libopenxr_loader.so.1"
-else
-    found="$(ldd "$install_dir/black_frame" | awk '/libopenxr_loader/ && $3 ~ /^\// {print $3; exit}')"
-    [[ -n "$found" ]] || die "no OpenXR loader found for black_frame; pass --openxr-loader PATH"
-    cp -L "$found" "$install_dir/lib/libopenxr_loader.so.1"
+if [[ -z "$loader" ]]; then
+    loader="$(ldd "$install_dir/black_frame" | awk '/libopenxr_loader/ && $3 ~ /^\// {print $3; exit}')"
+    [[ -n "$loader" ]] || die "no OpenXR loader found for black_frame; pass --openxr-loader PATH"
 fi
+# the launcher puts lib/ on LD_LIBRARY_PATH; give the loader the name black_frame asks for
+cp -L "$loader" "$install_dir/lib/libopenxr_loader.so.1"
+needed="$(readelf -d "$install_dir/black_frame" 2>/dev/null | sed -n 's/.*NEEDED.*\[\(.*openxr_loader[^]]*\)\].*/\1/p' | head -1)"
+[[ -z "$needed" || "$needed" == /* || "$needed" == libopenxr_loader.so.1 ]] || cp -L "$loader" "$install_dir/lib/$needed"
 # Steam starts this wrapper, which points the launcher at your disc folder
 cat > "$install_dir/start-black.sh" <<WRAP
 #!/usr/bin/env bash
