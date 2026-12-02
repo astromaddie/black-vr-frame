@@ -4,6 +4,16 @@ A native VR port of BLACK (2006, original Xbox) for the Steam Frame. It runs sta
 
 BLACK was never a VR game, so this is a rough port. The picture is stereo with a separate HUD panel, and the right controller drives the gun. You get the first mission playing, and I'm still working on the rest.
 
+## Install
+
+Download `BLACK-v0.1.0-SteamFrame-install.zip` from the [latest release](https://github.com/astromaddie/black-vr-frame/releases/latest). It has the source and the installer, not the game's code. The installer builds that on the Frame from your own disc, so you need your own copy of the original Xbox release of BLACK, extracted with its folders intact (the release notes say which `default.xbe` it has to be). The Frame also needs the build tools in the zip's README.txt. Unzip it on the Frame and run this in a terminal:
+
+```sh
+./install-black.sh --game "/path/to/your/extracted disc"
+```
+
+The first build took about 5 minutes on my Frame. It adds BLACK to your Steam library and restarts Steam once. `./install-black.sh --uninstall` removes it again.
+
 ## How it works
 
 It's a static recompilation. You give it your own BLACK disc. A generator turns the game's `default.xbe` into ARM64 C code on your machine, and that gets compiled against a native Xbox runtime ([black-frame-runtime](https://github.com/astromaddie/black-frame-runtime)). The game's code runs as native code, with Vulkan for graphics, OpenXR for the headset and a real DSP core for the audio.
@@ -22,9 +32,9 @@ df2739c372d254a90aeeccf5971d12097f22d89fbb90db021fda96dd4deb68f6
 
 The PS2 version and other Xbox releases don't work.
 
-## Build and install
+## Build by hand
 
-This is the short version. [docs/VR_ARCHITECTURE.md](docs/VR_ARCHITECTURE.md) has the details, including the exact toolchain versions I built with.
+The release above does all of this on the Frame. This is the short version. [docs/VR_ARCHITECTURE.md](docs/VR_ARCHITECTURE.md) has the details, including the exact toolchain versions I built with.
 
 You need Clang, CMake, Ninja, Python 3 with Capstone, and development files for Vulkan, SDL2, OpenSSL, epoxy, glslang, SPIRV-Tools and OpenXR.
 
@@ -68,4 +78,4 @@ The native runtime started from the XboxRecomp tree in [flatout2-sw](https://git
 
 The original code here is MIT, see [LICENSE](LICENSE). Third-party parts keep their own licenses, listed in [NOTICE](NOTICE) and [LICENSES](LICENSES). The Frame runtime includes xemu's DSP interpreter, which is GPL-2.0-or-later, and other xemu files under the LGPL-2.1-or-later, so a build that links them falls under those terms too.
 
-BLACK belongs to its owners. This is an unofficial fan project, and I'm not promising support or releases.
+BLACK belongs to its owners. This is an unofficial fan project, and I'm not promising support.
