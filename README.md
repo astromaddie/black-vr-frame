@@ -6,7 +6,7 @@ BLACK was never a VR game, so this is a rough port. The picture is stereo with a
 
 ## Install
 
-Download `BLACK-v0.1.0-SteamFrame-install.zip` from the [latest release](https://github.com/astromaddie/black-vr-frame/releases/latest). It has the source and the installer, not the game's code. The installer builds that on the Frame from your own disc, so you need your own copy of the original Xbox release of BLACK, extracted with its folders intact (the release notes say which `default.xbe` it has to be). The Frame also needs the build tools in the zip's README.txt. Unzip it on the Frame and run this in a terminal:
+Download `BLACK-v0.1.0-SteamFrame-install.zip` from the [latest release](https://github.com/astromaddie/black-vr-frame/releases). It has the source and the installer, not the game's code. The installer builds that on the Frame from your own disc, so you need your own copy of the original Xbox release of BLACK, extracted with its folders intact (the release notes say which `default.xbe` it has to be). The Frame also needs the build tools in the zip's README.txt. Unzip it on the Frame and run this in a terminal:
 
 ```sh
 ./install-black.sh --game "/path/to/your/extracted disc"
